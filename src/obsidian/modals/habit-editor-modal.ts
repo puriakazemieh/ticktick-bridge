@@ -79,8 +79,9 @@ export class HabitEditorModal extends Modal {
     const h = options.habit;
     if (h) {
       this.name = String(h.name ?? "");
-      this.type = String(h.type).toLowerCase() === "real" ? "Real" : "Boolean";
-      this.goal = Math.max(1, Number(h.goal ?? h.target ?? 1));
+      const rawGoal = Math.max(1, Number(h.goal ?? h.target ?? 1));
+      this.type = String(h.type ?? "").toLowerCase() === "real" || (!h.type && rawGoal > 1) ? "Real" : "Boolean";
+      this.goal = this.type === "Boolean" ? 1 : rawGoal;
       this.step = Math.max(1, Number(h.step ?? 1));
       this.unit = String(h.unit ?? (this.type === "Real" ? "بار" : "Count"));
       this.sectionId = String(h.sectionId ?? "");

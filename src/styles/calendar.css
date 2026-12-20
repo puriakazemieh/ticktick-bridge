@@ -2012,6 +2012,12 @@
 
 /* ── Multi-Device & Mobile Responsive Adjustments (Plan 012 / Dribbble 27856359) ── */
 @media (max-width: 680px) {
+  .ticktick-planner-root {
+    padding: 0.55rem;
+    border-radius: var(--tb-radius-l, 14px);
+    gap: 0.6rem;
+  }
+
   .ticktick-planner-controls {
     flex-direction: column;
     align-items: stretch;
@@ -2045,7 +2051,7 @@
   }
 
   .ticktick-planner-day-header {
-    padding: 0.35rem 0.2rem;
+    padding: 0.4rem 0.3rem;
   }
   .ticktick-planner-day-name {
     font-size: 0.72rem;
@@ -2058,18 +2064,26 @@
   }
   .ticktick-today-pill {
     font-size: 0.55rem;
-    padding: 1px 3px;
+    padding: 1px 4px;
   }
   .ticktick-planner-day-bottom .ticktick-planner-counter {
-    font-size: 0.6rem;
-    padding: 0 2px;
+    font-size: 0.65rem;
+    padding: 0.08rem 0.3rem;
   }
 
   .ticktick-planner-filters {
     padding: 6px 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    flex-wrap: nowrap;
+    overflow-x: visible;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .ticktick-planner-filters .ticktick-filter-chip,
+  .ticktick-planner-filters .ticktick-filter-select-wrapper,
+  .ticktick-planner-filters .ticktick-planner-toggle-btn {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 11px;
   }
 }
 
@@ -2298,13 +2312,42 @@
 }
 
 @media (max-width: 768px) {
+  /* Week & Month Views: allow horizontal swipe with readable column width */
+  .ticktick-planner-days:not(.ticktick-planner-days-1),
+  .ticktick-planner-month {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    touch-action: pan-x pan-y !important;
+    overscroll-behavior-x: contain !important;
+  }
+  .ticktick-planner-days:not(.ticktick-planner-days-1) .ticktick-planner-days-shell {
+    min-width: 56rem;
+  }
+  .ticktick-planner-month-weekdays-bar,
+  .ticktick-planner-month-week {
+    min-width: 52rem;
+  }
+
+  /* Day View: show untimed today tasks & habits FIRST above the hourly grid */
+  .ticktick-day-timeblock-header {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
   .ticktick-planner-day-timeblock-root .ticktick-timeblock-content {
     flex-direction: column;
     height: auto;
     overflow: visible;
   }
   .ticktick-planner-day-timeblock-root .ticktick-timeblock-drawer {
+    order: -1;
     width: 100%;
-    max-height: 240px;
+    max-height: none;
+    overflow: visible;
+    box-sizing: border-box;
+  }
+  .ticktick-planner-day-timeblock-root .ticktick-timeblock-grid-container {
+    max-height: 460px;
+    overflow-y: auto;
   }
 }

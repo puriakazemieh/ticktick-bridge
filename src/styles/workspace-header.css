@@ -35,6 +35,11 @@
   -webkit-backdrop-filter: blur(16px) !important;
 }
 
+.is-mobile .ticktick-workspace-view-root.tb-needs-safe-top .ticktick-workspace-header-slot,
+.is-phone .ticktick-workspace-view-root:not(.tb-has-view-header) .ticktick-workspace-header-slot {
+  padding-top: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px), var(--tb-safe-top-fallback, 44px)) !important;
+}
+
 /* ── 2. Scrollable Workspace Body Slot ── */
 .ticktick-workspace-body-slot {
   flex: 1 1 auto !important;
@@ -497,6 +502,10 @@
   }
 }
 
+.is-mobile .ticktick-workspace-body-slot {
+  padding: var(--tb-space-2) var(--tb-space-2) calc(var(--tb-space-6) + max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px), 56px)) !important;
+}
+
 /* ══════════════════════════════════════════════════════════
    Universal Horizontal Touch & Scroll Protection (All Views)
    Prevents Obsidian Mobile left/right drawer hijacking
@@ -506,6 +515,10 @@
 .ticktick-planner-month,
 .ticktick-planner-days-scroll,
 .ticktick-planner-month-scroll,
+.ticktick-timeline-scroll-area,
+.ticktick-timeline-grid,
+.ticktick-planner-filters,
+.ticktick-shared-filter-bar,
 .overview-calendar,
 .ticktick-backlog-cards,
 .ticktick-timeblock-actions,

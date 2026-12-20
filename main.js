@@ -470,15 +470,21 @@ function normalizeProjectData(document2 = {}, fallbackProject = {}) {
 function sidebarTree(projects, tasks = []) {
   const groups = /* @__PURE__ */ new Map();
   for (const [index, project] of (projects ?? []).entries()) {
-    const group = String(project.groupName ?? project.folderName ?? "");
+    const isInbox = Boolean(project.isInbox || String(project.id ?? "").toLowerCase() === "inbox" || project.name === "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC" || project.name === "\u0648\u0631\u0648\u062F\u06CC");
+    const group = isInbox ? "" : String(project.groupName ?? project.folderName ?? "");
     if (!groups.has(group)) groups.set(group, []);
-    groups.get(group).push({ ...project, sidebarIndex: index, openCount: tasks.filter((task) => String(task.projectId) === String(project.id) && Number(task.status ?? 0) === 0).length });
+    const openCount = isInbox ? tasks.filter((task) => (Boolean(task.isInbox) || String(task.projectId ?? "").toLowerCase() === "inbox" || !task.projectId) && Number(task.status ?? 0) === 0).length : tasks.filter((task) => String(task.projectId) === String(project.id) && Number(task.status ?? 0) === 0).length;
+    groups.get(group).push({ ...project, sidebarIndex: index, openCount });
   }
   const key = (value) => String(value ?? "").replace(/ي/g, "\u06CC").replace(/ك/g, "\u06A9").replace(/[\s‌]+/g, "").trim();
   const groupRank = (name) => ({ "": 0, "\u06A9\u0627\u0631": 10, "\u0644\u06CC\u0633\u062A\u0647\u0627": 20 })[key(name)] ?? 50;
-  const projectRank = (name) => ({ "\u0627\u0642\u062F\u0627\u0645": 0, "\u0634\u062E\u0635\u06CC": 1, "\u0628\u0631\u0646\u0627\u0645\u0647\u0631\u06CC\u0632\u06CC": 10, "\u0645\u062F\u06CC\u0631\u06CC\u062A\u0645\u0627\u0644\u06CC": 11, "\u0641\u0631\u0648\u0634\u06AF\u0627\u0647": 12, "\u062A\u0648\u0633\u0646\u062A\u06A9\u0648": 13, "\u0634\u0627\u06CC\u062F\u06CC\u0647\u0631\u0648\u0632\u06CC": 20, "\u0622\u0631\u0634\u06CC\u0648": 21 })[key(name)] ?? 100;
+  const projectRank = (name) => ({ "\u0635\u0646\u062F\u0648\u0642\u0648\u0631\u0648\u062F\u06CC": -10, "\u0648\u0631\u0648\u062F\u06CC": -10, "inbox": -10, "\u0627\u0642\u062F\u0627\u0645": 0, "\u0634\u062E\u0635\u06CC": 1, "\u0628\u0631\u0646\u0627\u0645\u0647\u0631\u06CC\u0632\u06CC": 10, "\u0645\u062F\u06CC\u0631\u06CC\u062A\u0645\u0627\u0644\u06CC": 11, "\u0641\u0631\u0648\u0634\u06AF\u0627\u0647": 12, "\u062A\u0648\u0633\u0646\u062A\u06A9\u0648": 13, "\u0634\u0627\u06CC\u062F\u06CC\u0647\u0631\u0648\u0632\u06CC": 20, "\u0622\u0631\u0634\u06CC\u0648": 21 })[key(name)] ?? 100;
   const remoteOrder = (project) => Number(project.sortOrder ?? project.order ?? Number.NaN);
   const compareProjects = (left, right) => {
+    const leftIsInbox = Boolean(left.isInbox || String(left.id ?? "").toLowerCase() === "inbox" || left.name === "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC" || left.name === "\u0648\u0631\u0648\u062F\u06CC");
+    const rightIsInbox = Boolean(right.isInbox || String(right.id ?? "").toLowerCase() === "inbox" || right.name === "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC" || right.name === "\u0648\u0631\u0648\u062F\u06CC");
+    if (leftIsInbox && !rightIsInbox) return -1;
+    if (!leftIsInbox && rightIsInbox) return 1;
     const rank = projectRank(left.name) - projectRank(right.name);
     if (rank) return rank;
     const leftOrder = remoteOrder(left);
@@ -893,6 +899,13 @@ var TickTickClient = class {
     if (!task?.id) throw new Error("Task id is required for update.");
     return this.request(`/task/${encodeURIComponent(task.id)}`, { method: "POST", body: task });
   }
+  moveTask(fromProjectId, toProjectId, taskId) {
+    if (!fromProjectId || !toProjectId || !taskId) throw new Error("fromProjectId, toProjectId and taskId are required.");
+    return this.request("/task/move", {
+      method: "POST",
+      body: [{ fromProjectId, toProjectId, taskId }]
+    });
+  }
   deleteTask(projectId, taskId) {
     return this.request(`/project/${encodeURIComponent(projectId)}/task/${encodeURIComponent(taskId)}`, { method: "DELETE" });
   }
@@ -1072,12 +1085,38 @@ function selectExpiredBackups(entries, now, keepCalendarDays = 10) {
     return parsed && !retained.has(parsed.date);
   });
 }
+function selectExcessBackups(entries, maxCount = 100) {
+  const limit = Math.max(1, Math.floor(Number(maxCount) || 100));
+  const valid = entries.map((entry) => typeof entry === "string" ? entry : entry?.path).filter((path) => Boolean(parseManagedBackupPath(path))).sort((left, right) => right.localeCompare(left));
+  return valid.slice(limit);
+}
+function selectExpiredCacheSnapshots(entries, maxSnapshots = 5) {
+  const limit = Math.max(0, Math.floor(Number.isFinite(Number(maxSnapshots)) ? Number(maxSnapshots) : 5));
+  const previousPattern = /^\.ticktick\/cache\/full-cache\.json\.previous-(\d+)$/;
+  const snapshots = entries.map((entry) => {
+    const path = String(typeof entry === "string" ? entry : entry?.path ?? "");
+    const match = previousPattern.exec(path);
+    return match ? { path, timestamp: Number(match[1]) } : null;
+  }).filter(Boolean).sort((left, right) => right.timestamp - left.timestamp || right.path.localeCompare(left.path));
+  return snapshots.slice(limit).map((item) => item.path);
+}
 
 // src/obsidian/managed-storage.ts
 var ManagedStorage = class {
   adapter;
+  writeLocks = /* @__PURE__ */ new Map();
   constructor(adapter) {
     this.adapter = adapter;
+  }
+  withWriteLock(key, work) {
+    const previous = this.writeLocks.get(key) ?? Promise.resolve();
+    const run = previous.then(work, work);
+    const tail = run.then(() => void 0, () => void 0);
+    this.writeLocks.set(key, tail);
+    void tail.finally(() => {
+      if (this.writeLocks.get(key) === tail) this.writeLocks.delete(key);
+    });
+    return run;
   }
   managedPath(path, area) {
     const value = String(path);
@@ -1096,39 +1135,57 @@ var ManagedStorage = class {
   }
   async writeJson(path, value, preservePrivateContent = false) {
     path = this.managedPath(path);
-    await this.ensure(path.split("/").slice(0, -1).join("/"));
-    const serialized = JSON.stringify(preservePrivateContent ? value : publicManagedMetadata(value));
-    const temporary = `${path}.tmp-${Date.now()}`;
-    await this.adapter.write(temporary, serialized);
-    try {
-      if (this.adapter.rename) {
-        try {
-          await this.adapter.rename(temporary, path);
-        } catch {
-          if (!await this.adapter.exists(path)) throw new Error("rename failed");
-          const prior = await this.adapter.read(path);
-          const preserved = `${path}.previous-${Date.now()}`;
-          await this.adapter.write(preserved, prior);
-          try {
-            await this.adapter.remove(path);
-            await this.adapter.rename(temporary, path);
-            await this.adapter.remove(preserved);
-          } catch {
-            if (!await this.adapter.exists(path)) await this.adapter.write(path, prior);
-            throw new Error("replacement failed");
-          }
-        }
-      } else {
-        await this.adapter.write(path, serialized);
-        await this.adapter.remove(temporary);
-      }
-    } catch {
+    return this.withWriteLock(path, async () => {
+      await this.ensure(path.split("/").slice(0, -1).join("/"));
+      const serialized = JSON.stringify(preservePrivateContent ? value : publicManagedMetadata(value));
+      const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const temporary = `${path}.tmp-${uniqueSuffix}`;
+      await this.adapter.write(temporary, serialized);
       try {
-        if (await this.adapter.exists(temporary)) await this.adapter.remove(temporary);
+        if (this.adapter.rename) {
+          try {
+            await this.adapter.rename(temporary, path);
+          } catch {
+            if (!await this.adapter.exists(path)) throw new Error("rename failed");
+            const prior = await this.adapter.read(path);
+            const preserved = `${path}.previous-${Date.now()}`;
+            await this.adapter.write(preserved, prior);
+            let replaced = false;
+            try {
+              await this.adapter.remove(path);
+              await this.adapter.rename(temporary, path);
+              replaced = true;
+            } catch {
+              try {
+                if (!await this.adapter.exists(path)) await this.adapter.write(path, prior);
+              } catch {
+                throw new Error("replacement failed");
+              }
+              try {
+                if (await this.adapter.exists(preserved)) await this.adapter.remove(preserved);
+              } catch {
+              }
+              throw new Error("replacement failed");
+            }
+            if (replaced) {
+              try {
+                if (await this.adapter.exists(preserved)) await this.adapter.remove(preserved);
+              } catch {
+              }
+            }
+          }
+        } else {
+          await this.adapter.write(path, serialized);
+          await this.adapter.remove(temporary);
+        }
       } catch {
+        try {
+          if (await this.adapter.exists(temporary)) await this.adapter.remove(temporary);
+        } catch {
+        }
+        throw new Error("Managed storage write failed.");
       }
-      throw new Error("Managed storage write failed.");
-    }
+    });
   }
   async writeSnapshot(purpose, payload, capturedAt = /* @__PURE__ */ new Date()) {
     const path = backupPath(capturedAt, purpose);
@@ -1137,8 +1194,25 @@ var ManagedStorage = class {
   }
   /** Private runtime cache: hidden from ordinary reports/snapshots and written
    * atomically. It intentionally never enters the ten-day backup history. */
-  async writePrivateCache(cache) {
+  async writePrivateCache(cache, maxCacheSnapshots = 5) {
     await this.writeJson(privateCachePath(), cache, true);
+    try {
+      await this.pruneCacheSnapshots(maxCacheSnapshots);
+    } catch {
+    }
+  }
+  async pruneCacheSnapshots(maxSnapshots = 5) {
+    const cacheDir = `${managedRoot()}/cache`;
+    if (!await this.adapter.exists(cacheDir)) return [];
+    const listing = await this.adapter.list(cacheDir);
+    const expired = selectExpiredCacheSnapshots(listing.files, maxSnapshots);
+    await Promise.all(expired.map(async (entry) => {
+      try {
+        if (await this.adapter.exists(entry)) await this.adapter.remove(entry);
+      } catch {
+      }
+    }));
+    return expired;
   }
   async readPrivateCache() {
     const path = this.managedPath(privateCachePath(), "cache");
@@ -1191,10 +1265,20 @@ var ManagedStorage = class {
     for (const folder of (await this.adapter.list(root)).folders) result.push(...(await this.adapter.list(folder)).files.filter((file) => /^\.ticktick\/backups\/\d{4}-\d{2}-\d{2}\/.+\.json$/.test(file)));
     return result;
   }
-  async pruneEligibleManagedBackups(now = /* @__PURE__ */ new Date(), keepCalendarDays = 10) {
-    const expired = selectExpiredBackups(await this.listManagedBackups(), now, keepCalendarDays);
-    await Promise.all(expired.map((entry) => this.adapter.remove(typeof entry === "string" ? entry : entry.path)));
-    return expired;
+  async pruneEligibleManagedBackups(now = /* @__PURE__ */ new Date(), keepCalendarDays = 10, maxBackupCount = 100) {
+    const allBackups = await this.listManagedBackups();
+    const expiredByAge = selectExpiredBackups(allBackups, now, keepCalendarDays);
+    const expiredSet = new Set(expiredByAge.map((entry) => typeof entry === "string" ? entry : entry.path));
+    const remaining = allBackups.filter((path) => !expiredSet.has(path));
+    const excessByCount = selectExcessBackups(remaining, maxBackupCount);
+    const toRemove = [...expiredSet, ...excessByCount];
+    await Promise.all(toRemove.map(async (entry) => {
+      try {
+        if (await this.adapter.exists(entry)) await this.adapter.remove(entry);
+      } catch {
+      }
+    }));
+    return toRemove;
   }
   async legacyRootBackups() {
     const files = (await this.adapter.list("")).files.filter((path) => /^ticktick-backup-[^/]+\.csv$/i.test(path));
@@ -1689,6 +1773,19 @@ function cleanTaskDescription(value) {
 function cleanTaskTitle(value) {
   return String(value ?? "").replace(/\s*\[[^\]]+\]\(obsidian:\/\/[^)]+\)\s*/gi, " ").trim();
 }
+function resolveHabitGoal(habit) {
+  if (!habit) return 1;
+  if (String(habit.type ?? "").toLowerCase() === "boolean") return 1;
+  const definedGoal = Number(habit.goal ?? habit.target ?? 0);
+  if (Number.isFinite(definedGoal) && definedGoal > 0) {
+    return Math.max(1, definedGoal);
+  }
+  const checkinGoal = Number(habit.checkin?.goal ?? 0);
+  if (Number.isFinite(checkinGoal) && checkinGoal > 0) {
+    return Math.max(1, checkinGoal);
+  }
+  return 1;
+}
 function habitDashboardSection(habit) {
   return String(habit.sectionName ?? "\u0628\u062F\u0648\u0646 \u062F\u0633\u062A\u0647");
 }
@@ -1858,25 +1955,81 @@ function toggleMarkdownCheckboxAtIndex(markdown, index) {
     return match;
   });
 }
+function getTimeZoneOffsetString(timeZone, date = /* @__PURE__ */ new Date()) {
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset"
+    });
+    const parts = formatter.formatToParts(date);
+    const tzPart = parts.find((p) => p.type === "timeZoneName")?.value;
+    if (tzPart) {
+      const match = tzPart.match(/GMT([+-])(\d{1,2}):?(\d{2})?/);
+      if (match) {
+        const sign = match[1];
+        const hours = match[2].padStart(2, "0");
+        const mins = (match[3] || "00").padStart(2, "0");
+        return `${sign}${hours}${mins}`;
+      }
+    }
+  } catch {
+  }
+  return "+0330";
+}
 function toTaskPayload(draft, timeZone) {
-  const { projectName, dueDate, reminderTime, reminders: _reminders, ...task } = draft;
-  const day = String(dueDate ?? "").slice(0, 10);
-  return {
-    ...task,
-    title: String(task.title ?? "").trim(),
-    desc: String(task.desc || task.content || "").trim(),
-    content: "",
-    projectId: task.projectId,
-    columnId: draft.columnId !== void 0 ? draft.columnId || null : task.columnId ?? null,
-    parentId: draft.parentId !== void 0 ? draft.parentId || null : task.parentId ?? null,
-    dueDate: day ? `${day}T00:00:00+0330` : null,
-    startDate: task.startDate ?? null,
+  const description = String(draft.desc ?? draft.content ?? "").trim();
+  const rawDue = draft.dueDate ? String(draft.dueDate).trim() : null;
+  const day = rawDue && /^\d{4}-\d{2}-\d{2}/.test(rawDue) ? rawDue.slice(0, 10) : null;
+  const tzOffset = getTimeZoneOffsetString(timeZone);
+  const isTimed = !draft.isAllDay && Boolean(rawDue && rawDue.includes("T") && !rawDue.includes("00:00:00"));
+  const dueDate = day ? isTimed ? rawDue : `${day}T00:00:00${tzOffset}` : null;
+  let startDate = draft.startDate ? String(draft.startDate).trim() : null;
+  if (!dueDate) {
+    startDate = null;
+  } else if (startDate) {
+    const startDay = startDate.slice(0, 10);
+    if (day && startDay > day) {
+      startDate = null;
+    }
+  }
+  const reminderTime = draft.reminderTime;
+  const reminders = reminderTime ? [reminderTrigger(reminderTime)] : Array.isArray(draft.reminders) ? draft.reminders.map(String).filter(Boolean) : [];
+  const repeatFlag = draft.repeatFlag ? String(draft.repeatFlag).trim() : null;
+  const tags = Array.isArray(draft.tags) ? draft.tags.map(String).map((t) => t.replace(/^[#＃]/, "").trim()).filter(Boolean) : draft.tags ? [String(draft.tags).replace(/^[#＃]/, "").trim()].filter(Boolean) : void 0;
+  const cleanItems = Array.isArray(draft.items) ? draft.items.map((item) => ({
+    ...item.id ? { id: String(item.id) } : {},
+    title: String(item.title ?? ""),
+    status: Number(item.status ?? 0)
+  })) : void 0;
+  const payload = {
+    title: String(draft.title ?? "").trim(),
+    desc: description,
+    content: description,
+    projectId: String(draft.projectId ?? ""),
     timeZone,
-    isAllDay: true,
-    reminders: reminderTime ? [reminderTrigger(reminderTime)] : [],
-    repeatFlag: String(task.repeatFlag ?? "").trim() || null,
-    tags: Array.isArray(task.tags) ? task.tags : task.tags ? [String(task.tags)] : void 0
+    isAllDay: !isTimed,
+    priority: Number(draft.priority ?? 0),
+    dueDate,
+    startDate,
+    reminders,
+    repeatFlag
   };
+  if (draft.id) {
+    payload.id = String(draft.id);
+  }
+  if (draft.columnId !== void 0) {
+    payload.columnId = draft.columnId ? String(draft.columnId) : null;
+  }
+  if (draft.parentId !== void 0) {
+    payload.parentId = draft.parentId ? String(draft.parentId) : null;
+  }
+  if (tags && tags.length > 0) {
+    payload.tags = tags;
+  }
+  if (cleanItems && cleanItems.length > 0) {
+    payload.items = cleanItems;
+  }
+  return payload;
 }
 function publicCacheMetadata(cache) {
   const task = (item) => ({ id: item?.id, projectId: item?.projectId, title: item?.title, status: item?.status, dueDate: item?.dueDate, startDate: item?.startDate });
@@ -1920,7 +2073,7 @@ function resolveHabitGlyph(habit) {
 }
 function renderUnifiedHabitCard(parent, options) {
   const { habit, day, variant = "dashboard", onCheckIn, onOpenDetails } = options;
-  const goal = Math.max(1, Number(habit.checkin?.goal ?? habit.goal ?? habit.target ?? 1));
+  const goal = resolveHabitGoal(habit);
   const currentValue = Number(habit.checkin?.value ?? 0);
   const completed = Number(habit.checkin?.status ?? 0) === 2 || currentValue >= goal;
   const progress = Math.min(1, Math.max(0, currentValue / goal));
@@ -3995,9 +4148,11 @@ var TaskDetailsModal = class extends import_obsidian6.Modal {
       editBtn.createSpan({ text: "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0633\u06A9" });
       editBtn.addEventListener("click", async () => {
         try {
-          await this.actions.edit?.(this.task);
-          await this.actions.changed?.();
-          this.close();
+          const res = await this.actions.edit?.(this.task);
+          if (res !== null) {
+            await this.actions.changed?.();
+            this.close();
+          }
         } catch (error) {
           new import_obsidian6.Notice(error instanceof Error ? error.message : "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
         }
@@ -4983,7 +5138,7 @@ var HabitDetailsModal = class extends import_obsidian10.Modal {
   render() {
     this.contentEl.empty();
     this.titleEl.setText(String(this.habit.name ?? "\u0639\u0627\u062F\u062A"));
-    const goal = Math.max(1, Number(this.habit.goal ?? this.habit.target ?? 1));
+    const goal = resolveHabitGoal(this.habit);
     const selected = this.selectedEntry();
     const value = Number(selected.value ?? 0);
     const shell = this.contentEl.createDiv({ cls: "ticktick-habit-detail-shell" });
@@ -5983,6 +6138,17 @@ var PlanningCalendar = class {
     const isSameView = this.lastRenderedMode === this.mode && this.lastRenderedDay === this.day;
     if (!isSameView) {
       scrollToStart(grid);
+      if (days.length > 1 && days.includes(today)) {
+        requestAnimationFrame(() => {
+          if (grid.scrollWidth > grid.clientWidth) {
+            grid.querySelector(".ticktick-planner-day-header.is-today")?.scrollIntoView({
+              behavior: "auto",
+              inline: "center",
+              block: "nearest"
+            });
+          }
+        });
+      }
     } else if (this.savedGridScrollLeft !== 0) {
       grid.scrollLeft = this.savedGridScrollLeft;
     }
@@ -6288,7 +6454,7 @@ var PlanningCalendar = class {
         day,
         variant: "planner",
         onCheckIn: async (h, d) => {
-          const goal = Math.max(1, Number(h.checkin?.goal ?? h.goal ?? h.target ?? 1));
+          const goal = resolveHabitGoal(h);
           const current = Number(h.checkin?.value ?? 0);
           const complete = Number(h.checkin?.status ?? 0) === 2 || current >= goal;
           await this.host.checkInHabit(h, d);
@@ -8244,7 +8410,7 @@ var ProjectBoard = class {
     try {
       const projects = await this.host.projects();
       this.cachedProjects = projects;
-      if (!this.selected || this.selected === "ticktick:view:all") this.selected = String(projects[0]?.id ?? INBOX_BOARD_VIEW_ID);
+      if (!this.selected || this.selected === "ticktick:view:all" || this.selected === INBOX_BOARD_VIEW_ID) this.selected = String(projects[0]?.id ?? "inbox");
       if (!this.sidebarCollapsed) {
         this.renderSidebarRail(root, projects);
       }
@@ -8431,7 +8597,7 @@ var ProjectBoard = class {
       payload.priority = 5;
     } else if (this.selected === RECURRING_BOARD_VIEW_ID) {
       payload.repeatFlag = "RRULE:FREQ=DAILY";
-    } else if (this.selected === INBOX_BOARD_VIEW_ID) {
+    } else if (this.selected === INBOX_BOARD_VIEW_ID || this.selected === "inbox") {
       payload.projectId = "inbox";
     } else if (String(this.selected).startsWith(SAVED_BOARD_VIEW_PREFIX)) {
       const viewId = String(this.selected).slice(SAVED_BOARD_VIEW_PREFIX.length);
@@ -8776,17 +8942,17 @@ var ProjectBoard = class {
     }
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: this.host.timeZone }).format(/* @__PURE__ */ new Date());
     for (const habit of habits) {
-      const goal = Math.max(1, Number(habit.goal ?? habit.target ?? 1));
+      const goal = resolveHabitGoal(habit);
       const entry = this.host.habitHistory(String(habit.id), today, today)[0] ?? {};
       const value = Number(entry.value ?? 0);
       const completed = entry.completed || value >= goal;
       const habitWithCheckin = {
         ...habit,
         checkin: {
+          ...habit.checkin,
           value,
           goal,
-          status: completed ? 2 : 0,
-          ...habit.checkin
+          status: completed ? 2 : 0
         }
       };
       renderUnifiedHabitCard(cards, {
@@ -8917,6 +9083,7 @@ var ProjectBoard = class {
     });
     if (!isSmartCollapsed) {
       for (const view of virtual.smartViews) {
+        if (view.key === "inbox") continue;
         const row = railBody.createDiv({
           cls: `ticktick-project-row ${this.selected === view.id ? "is-selected" : ""}`,
           attr: { role: "button", tabindex: "0", "aria-label": `${view.name}\u060C ${view.count} \u062A\u0633\u06A9` }
@@ -9110,72 +9277,72 @@ var ProjectBoard = class {
       });
       if (this.collapsed.has(key)) continue;
       for (const project of group.projects) {
+        const isInbox = Boolean(project.isInbox || String(project.id).toLowerCase() === "inbox" || project.name === "Inbox" || project.name === "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC" || project.name === "\u0648\u0631\u0648\u062F\u06CC");
         const row = railBody.createDiv({
           cls: `ticktick-project-row ${this.selected === String(project.id) ? "is-selected" : ""}`,
           attr: { role: "button", tabindex: "0", "aria-label": `${project.name}\u060C ${project.openCount} \u062A\u0633\u06A9 \u0628\u0627\u0632` }
         });
         const lead = row.createDiv({ cls: "ticktick-project-row-lead" });
-        const dot = lead.createSpan({ cls: "ticktick-project-dot" });
-        dot.style.setProperty("--project-color", project.color ?? "var(--interactive-accent)");
+        if (isInbox) {
+          const rowIcon = lead.createSpan({ cls: "ticktick-project-row-icon" });
+          (0, import_obsidian16.setIcon)(rowIcon, "inbox");
+        } else {
+          const dot = lead.createSpan({ cls: "ticktick-project-dot" });
+          dot.style.setProperty("--project-color", project.color ?? "var(--interactive-accent)");
+        }
         lead.createSpan({ cls: "ticktick-project-name", text: project.name });
         const trailing = row.createDiv({ cls: "ticktick-project-row-trailing" });
         trailing.createSpan({ cls: "ticktick-project-count", text: String(project.openCount) });
-        const menuBtn = trailing.createEl("button", {
-          cls: "ticktick-project-row-menu-btn mod-icon",
-          attr: { type: "button", "aria-label": `\u0639\u0645\u0644\u06CC\u0627\u062A \u0644\u06CC\u0633\u062A ${project.name}`, title: "\u0639\u0645\u0644\u06CC\u0627\u062A \u0644\u06CC\u0633\u062A" }
-        });
-        (0, import_obsidian16.setIcon)(menuBtn, "more-horizontal");
-        const handleEditProject = async () => {
-          const draft = await new ProjectEditorModal(this.host.app, project).openAndWait();
-          if (!draft) return;
-          try {
-            await this.host.updateProject({ ...project, ...draft });
-            await this.host.refresh();
-            await this.render();
-            new import_obsidian16.Notice("\u0644\u06CC\u0633\u062A \u062F\u0631 TickTick \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u062F.");
-          } catch (error) {
-            new import_obsidian16.Notice(error instanceof Error ? error.message : "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0644\u06CC\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
-          }
-        };
-        const handleDeleteProject = async () => {
-          const isInbox = project.isInbox || project.name === "Inbox" || project.name === "\u0648\u0631\u0648\u062F\u06CC";
-          if (isInbox) {
-            new import_obsidian16.Notice("\u0644\u06CC\u0633\u062A \u0648\u0631\u0648\u062F\u06CC (Inbox) \u0642\u0627\u0628\u0644 \u062D\u0630\u0641 \u0646\u06CC\u0633\u062A.");
-            return;
-          }
-          if (!window.confirm(`\u0644\u06CC\u0633\u062A \xAB${project.name}\xBB \u0648 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0622\u0646 \u062F\u0631 TickTick \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
-          try {
-            await this.host.deleteProject(String(project.id));
-            if (this.selected === String(project.id)) {
-              this.selected = String(projects[0]?.id ?? INBOX_BOARD_VIEW_ID);
-            }
-            this.savedColumnsScrollLeft = 0;
-            this.savedBodyScrollTop = 0;
-            this.savedColumnScrolls.clear();
-            await this.host.refresh();
-            await this.persistAndRender();
-            new import_obsidian16.Notice("\u0644\u06CC\u0633\u062A \u0627\u0632 TickTick \u062D\u0630\u0641 \u0634\u062F.");
-          } catch (error) {
-            new import_obsidian16.Notice(error instanceof Error ? error.message : "\u062D\u0630\u0641 \u0644\u06CC\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
-          }
-        };
-        const openMenu = (event) => {
-          event.stopPropagation();
-          event.preventDefault();
-          const menu = new import_obsidian16.Menu();
-          menu.addItem((item) => {
-            item.setTitle("\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0644\u06CC\u0633\u062A").setIcon("pencil").onClick(() => void handleEditProject());
+        if (!isInbox) {
+          const menuBtn = trailing.createEl("button", {
+            cls: "ticktick-project-row-menu-btn mod-icon",
+            attr: { type: "button", "aria-label": `\u0639\u0645\u0644\u06CC\u0627\u062A \u0644\u06CC\u0633\u062A ${project.name}`, title: "\u0639\u0645\u0644\u06CC\u0627\u062A \u0644\u06CC\u0633\u062A" }
           });
-          const isInbox = project.isInbox || project.name === "Inbox" || project.name === "\u0648\u0631\u0648\u062F\u06CC";
-          if (!isInbox) {
+          (0, import_obsidian16.setIcon)(menuBtn, "more-horizontal");
+          const handleEditProject = async () => {
+            const draft = await new ProjectEditorModal(this.host.app, project).openAndWait();
+            if (!draft) return;
+            try {
+              await this.host.updateProject({ ...project, ...draft });
+              await this.host.refresh();
+              await this.render();
+              new import_obsidian16.Notice("\u0644\u06CC\u0633\u062A \u062F\u0631 TickTick \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u062F.");
+            } catch (error) {
+              new import_obsidian16.Notice(error instanceof Error ? error.message : "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0644\u06CC\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+            }
+          };
+          const handleDeleteProject = async () => {
+            if (!window.confirm(`\u0644\u06CC\u0633\u062A \xAB${project.name}\xBB \u0648 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0622\u0646 \u062F\u0631 TickTick \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
+            try {
+              await this.host.deleteProject(String(project.id));
+              if (this.selected === String(project.id)) {
+                this.selected = String(projects[0]?.id ?? "inbox");
+              }
+              this.savedColumnsScrollLeft = 0;
+              this.savedBodyScrollTop = 0;
+              this.savedColumnScrolls.clear();
+              await this.host.refresh();
+              await this.persistAndRender();
+              new import_obsidian16.Notice("\u0644\u06CC\u0633\u062A \u0627\u0632 TickTick \u062D\u0630\u0641 \u0634\u062F.");
+            } catch (error) {
+              new import_obsidian16.Notice(error instanceof Error ? error.message : "\u062D\u0630\u0641 \u0644\u06CC\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+            }
+          };
+          const openMenu = (event) => {
+            event.stopPropagation();
+            event.preventDefault();
+            const menu = new import_obsidian16.Menu();
+            menu.addItem((item) => {
+              item.setTitle("\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0644\u06CC\u0633\u062A").setIcon("pencil").onClick(() => void handleEditProject());
+            });
             menu.addItem((item) => {
               item.setTitle("\u062D\u0630\u0641 \u0644\u06CC\u0633\u062A").setIcon("trash-2").onClick(() => void handleDeleteProject());
             });
-          }
-          menu.showAtMouseEvent(event);
-        };
-        menuBtn.addEventListener("click", openMenu);
-        row.addEventListener("contextmenu", openMenu);
+            menu.showAtMouseEvent(event);
+          };
+          menuBtn.addEventListener("click", openMenu);
+          row.addEventListener("contextmenu", openMenu);
+        }
         row.addEventListener("click", () => {
           this.selected = String(project.id);
           this.savedColumnsScrollLeft = 0;
@@ -10041,7 +10208,7 @@ var ProjectTimeline = class {
     let startX = 0;
     let initialScrollLeft = 0;
     const onPointerDown = (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.pointerType === "touch") return;
       const target = e.target;
       if (target.closest(".ticktick-timeline-bar, .ticktick-timeline-handle, button, input, .ticktick-backlog-card")) {
         return;
@@ -11096,7 +11263,9 @@ var DEFAULT_SETTINGS = {
   experimentalHierarchyWrites: false,
   enableDueReminders: true,
   reminderLeadMinutes: 5,
-  enableReminderChime: true
+  enableReminderChime: true,
+  maxCacheSnapshots: 5,
+  maxBackupCount: 100
 };
 
 // src/obsidian/modals/habit-editor-modal.ts
@@ -11138,8 +11307,9 @@ var HabitEditorModal = class extends import_obsidian20.Modal {
     const h = options.habit;
     if (h) {
       this.name = String(h.name ?? "");
-      this.type = String(h.type).toLowerCase() === "real" ? "Real" : "Boolean";
-      this.goal = Math.max(1, Number(h.goal ?? h.target ?? 1));
+      const rawGoal = Math.max(1, Number(h.goal ?? h.target ?? 1));
+      this.type = String(h.type ?? "").toLowerCase() === "real" || !h.type && rawGoal > 1 ? "Real" : "Boolean";
+      this.goal = this.type === "Boolean" ? 1 : rawGoal;
       this.step = Math.max(1, Number(h.step ?? 1));
       this.unit = String(h.unit ?? (this.type === "Real" ? "\u0628\u0627\u0631" : "Count"));
       this.sectionId = String(h.sectionId ?? "");
@@ -12200,10 +12370,68 @@ var WorkspaceHeader = class {
       });
     }
     const viewRoot = this.container.closest(".ticktick-workspace-view-root") ?? this.container;
+    const updateSafeAreaTop = () => {
+      const isMobile = import_obsidian24.Platform.isMobile || document.body.classList.contains("is-mobile") || document.body.classList.contains("is-phone") || document.body.classList.contains("is-tablet");
+      if (!isMobile) {
+        viewRoot.removeClass("tb-needs-safe-top");
+        viewRoot.removeClass("tb-has-view-header");
+        this.container.style.removeProperty("--tb-safe-top-fallback");
+        return;
+      }
+      const rootRect = viewRoot.getBoundingClientRect();
+      if (rootRect.height === 0) return;
+      if (rootRect.top >= 34) {
+        viewRoot.addClass("tb-has-view-header");
+        viewRoot.removeClass("tb-needs-safe-top");
+        this.container.style.setProperty("--tb-safe-top-fallback", "0px");
+        return;
+      }
+      viewRoot.removeClass("tb-has-view-header");
+      viewRoot.addClass("tb-needs-safe-top");
+      const drawer = document.querySelector(
+        ".workspace-drawer, .workspace-drawer-header, .mod-left-split"
+      );
+      const drawerPad = drawer ? parseFloat(window.getComputedStyle(drawer).paddingTop || "0") : 0;
+      const fallbackPx = Math.max(44, Math.round(drawerPad));
+      this.container.style.setProperty("--tb-safe-top-fallback", `${fallbackPx}px`);
+    };
+    if (import_obsidian24.Platform.isMobile || document.body.classList.contains("is-mobile") || document.body.classList.contains("is-phone")) {
+      viewRoot.addClass("tb-needs-safe-top");
+    }
+    window.requestAnimationFrame(() => updateSafeAreaTop());
+    window.setTimeout(() => updateSafeAreaTop(), 120);
+    if (typeof ResizeObserver !== "undefined" && !viewRoot._tbSafeAreaObserver) {
+      const observer = new ResizeObserver(() => updateSafeAreaTop());
+      observer.observe(viewRoot);
+      viewRoot._tbSafeAreaObserver = observer;
+    }
     attachHorizontalSwipeGuard(viewRoot);
     return header;
   }
 };
+var HORIZONTAL_SCROLL_SELECTOR = [
+  ".ticktick-workspace-tabs-bar",
+  ".ticktick-workspace-nav-wrapper",
+  ".tb-segmented-control",
+  ".ticktick-project-columns",
+  ".ticktick-planner-days",
+  ".ticktick-planner-month",
+  ".ticktick-planner-days-scroll",
+  ".ticktick-planner-month-scroll",
+  ".ticktick-timeline-scroll-area",
+  ".ticktick-timeline-grid",
+  ".ticktick-timeline-canvas",
+  ".ticktick-timeline-backlog-panel",
+  ".ticktick-planner-filters",
+  ".ticktick-shared-filter-bar",
+  ".overview-calendar",
+  ".ticktick-backlog-cards",
+  ".ticktick-timeblock-actions",
+  ".ticktick-timeblock-grid",
+  ".ticktick-activity-heatmap-scroll",
+  ".ticktick-review-horizontal-scroll",
+  "[data-horizontal-scroll]"
+].join(", ");
 function attachHorizontalSwipeGuard(rootEl) {
   if (!rootEl || rootEl._tbSwipeGuardAttached) {
     return;
@@ -12219,6 +12447,11 @@ function attachHorizontalSwipeGuard(rootEl) {
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       isHorizontal = false;
+      const target = e.target;
+      const scrollableAncestor = target?.closest(HORIZONTAL_SCROLL_SELECTOR);
+      if (scrollableAncestor && (scrollableAncestor.scrollWidth > scrollableAncestor.clientWidth + 1 || scrollableAncestor.matches(".ticktick-timeline-scroll-area, .ticktick-timeline-canvas, .ticktick-workspace-tabs-bar"))) {
+        e.stopPropagation();
+      }
     },
     { passive: true }
   );
@@ -12234,9 +12467,7 @@ function attachHorizontalSwipeGuard(rootEl) {
       }
       if (isHorizontal) {
         const target = e.target;
-        const scrollableAncestor = target?.closest(
-          ".ticktick-workspace-tabs-bar, .ticktick-workspace-nav-wrapper, .tb-segmented-control, .ticktick-project-columns, .ticktick-planner-days, .ticktick-planner-month, .ticktick-planner-days-scroll, .ticktick-planner-month-scroll, .overview-calendar, .ticktick-backlog-cards, .ticktick-timeblock-actions, .ticktick-timeblock-grid, .ticktick-activity-heatmap-scroll, .ticktick-review-horizontal-scroll, [data-horizontal-scroll]"
-        );
+        const scrollableAncestor = target?.closest(HORIZONTAL_SCROLL_SELECTOR);
         if (scrollableAncestor) {
           e.stopPropagation();
         }
@@ -16221,13 +16452,25 @@ var TickTickBridgeSettings = class extends import_obsidian46.PluginSettingTab {
       await this.plugin.saveSettings();
     })).addButton((button) => button.setButtonText("\u0627\u0646\u062A\u062E\u0627\u0628 \u0648 \u0627\u0646\u062A\u0642\u0627\u0644 Note\u0647\u0627").onClick(() => void this.plugin.previewTickTickNotes()));
     new import_obsidian46.Setting(containerEl).setName("\u{1F4BE} \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u06AF\u06CC\u0631\u06CC \u0648 \u06AF\u0632\u0627\u0631\u0634\u200C\u0647\u0627 (Backups & Storage)").setHeading();
-    new import_obsidian46.Setting(containerEl).setName("\u0641\u0636\u0627\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u0654 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646").setDesc(`\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627 \u0628\u0647 \u0645\u062F\u062A \u06F1\u06F0 \u0631\u0648\u0632 \u062A\u0642\u0648\u06CC\u0645\u06CC \u062F\u0631 \u0645\u0633\u06CC\u0631 /.ticktick/ \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0622\u062E\u0631\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634: ${this.plugin.managedStorageReport()}`).addButton((button) => button.setButtonText("\u0645\u0634\u0627\u0647\u062F\u0647 \u0622\u062E\u0631\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634").onClick(async () => {
+    new import_obsidian46.Setting(containerEl).setName("\u0641\u0636\u0627\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u0654 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646").setDesc(`\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627 \u0628\u0647 \u0645\u062F\u062A \u06F1\u06F0 \u0631\u0648\u0632 \u062A\u0642\u0648\u06CC\u0645\u06CC \u0648 \u062D\u062F\u0627\u06A9\u062B\u0631 \u0628\u0647 \u062A\u0639\u062F\u0627\u062F \u062A\u0639\u06CC\u06CC\u0646\u200C\u0634\u062F\u0647 \u062F\u0631 \u0645\u0633\u06CC\u0631 /.ticktick/ \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0622\u062E\u0631\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634: ${this.plugin.managedStorageReport()}`).addButton((button) => button.setButtonText("\u0645\u0634\u0627\u0647\u062F\u0647 \u0622\u062E\u0631\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634").onClick(async () => {
       button.setDisabled(true);
       try {
         new ManagedReportModal(this.app, await this.plugin.latestManagedReport()).open();
       } finally {
         button.setDisabled(false);
       }
+    }));
+    new import_obsidian46.Setting(containerEl).setName("\u062D\u062F\u0627\u06A9\u062B\u0631 \u0627\u0633\u0646\u067E\u200C\u0634\u0627\u062A\u200C\u0647\u0627\u06CC \u0642\u0628\u0644\u06CC \u06A9\u0634 (maxCacheSnapshots)").setDesc("\u062A\u0639\u062F\u0627\u062F \u062D\u062F\u0627\u06A9\u062B\u0631 \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0642\u0628\u0644\u06CC full-cache.json.previous-* \u062F\u0631 \u067E\u0648\u0634\u0647\u0654 .ticktick/cache/ (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u06F5).").addText((input) => input.setPlaceholder("5").setValue(String(this.plugin.settings.maxCacheSnapshots ?? 5)).onChange(async (value) => {
+      const parsed = Number.parseInt(value.trim(), 10);
+      if (Number.isNaN(parsed)) return;
+      this.plugin.settings.maxCacheSnapshots = Math.max(0, Math.min(50, parsed));
+      await this.plugin.saveSettings();
+    }));
+    new import_obsidian46.Setting(containerEl).setName("\u062D\u062F\u0627\u06A9\u062B\u0631 \u062A\u0639\u062F\u0627\u062F \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 (maxBackupCount)").setDesc("\u0633\u0642\u0641 \u062A\u0639\u062F\u0627\u062F \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u062F\u0631 \u067E\u0648\u0634\u0647\u0654 .ticktick/backups/ \u062F\u0631 \u06A9\u0646\u0627\u0631 \u0633\u06CC\u0627\u0633\u062A \u06F1\u06F0 \u0631\u0648\u0632\u0647 (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u06F1\u06F0\u06F0).").addText((input) => input.setPlaceholder("100").setValue(String(this.plugin.settings.maxBackupCount ?? 100)).onChange(async (value) => {
+      const parsed = Number.parseInt(value.trim(), 10);
+      if (Number.isNaN(parsed)) return;
+      this.plugin.settings.maxBackupCount = Math.max(10, Math.min(2e3, parsed));
+      await this.plugin.saveSettings();
     }));
     new import_obsidian46.Setting(containerEl).setName("\u0627\u0646\u062A\u0642\u0627\u0644 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC \u0631\u06CC\u0634\u0647 Vault").setDesc("\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC ticktick-backup-*.csv \u062F\u0631 \u0631\u06CC\u0634\u0647 \u0648\u0627\u0644\u062A \u0631\u0627 \u0628\u0647 \u0633\u0627\u062E\u062A\u0627\u0631 \u0627\u0645\u0646 \u062C\u062F\u06CC\u062F \u0645\u0646\u062A\u0642\u0644 \u0645\u06CC\u200C\u06A9\u0646\u062F.").addButton((button) => button.setButtonText("\u0627\u0646\u062A\u0642\u0627\u0644 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC").onClick(async () => {
       button.setDisabled(true);
@@ -16451,14 +16694,16 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
   }
   async createPrewriteSnapshot(purpose, payload) {
     const path = await this.managedStorage.writeSnapshot(purpose, payload);
+    const maxBackupCount = Math.max(10, Math.min(2e3, Math.floor(Number(this.settings.maxBackupCount ?? 100) || 100)));
     try {
-      await this.managedStorage.pruneEligibleManagedBackups();
+      await this.managedStorage.pruneEligibleManagedBackups(/* @__PURE__ */ new Date(), 10, maxBackupCount);
     } catch {
     }
     return path;
   }
   async saveSettings() {
-    await this.managedStorage.writePrivateCache(this.cache);
+    const maxCacheSnapshots = Math.max(0, Math.min(50, Math.floor(Number.isFinite(Number(this.settings.maxCacheSnapshots)) ? Number(this.settings.maxCacheSnapshots) : 5)));
+    await this.managedStorage.writePrivateCache(this.cache, maxCacheSnapshots);
     await this.createPrewriteSnapshot("cache", publicCacheMetadata(this.cache));
     await this.saveData({ ...this.settings, cache: publicCacheMetadata(this.cache) });
   }
@@ -16565,7 +16810,7 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       updateTask: async (mutation) => this.updateTask(mutation),
       habits: (day) => this.cachedHabitsForDay(day),
       checkInHabit: async (habit, day) => {
-        const goal = Math.max(1, Number(habit.checkin?.goal ?? habit.goal ?? habit.target ?? 1));
+        const goal = resolveHabitGoal(habit);
         const current = Number(habit.checkin?.value ?? 0);
         const next = current >= goal ? 0 : Math.min(goal, current + Math.max(1, Number(habit.step ?? 1)));
         return this.checkInHabit(String(habit.id), day, { value: next, goal, status: next >= goal ? 2 : void 0 });
@@ -16598,7 +16843,21 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       app: this.app,
       timeZone: this.settings.timeZone,
       firstWeekday: 6,
-      projects: async () => this.cache.projects.length ? this.cache.projects : this.client().listProjects(),
+      projects: async () => {
+        const baseProjects = (this.cache.projects.length ? this.cache.projects : await this.client().listProjects()) ?? [];
+        const hasInbox = baseProjects.some((p) => p.isInbox || String(p.id ?? "").toLowerCase() === "inbox" || p.name === "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC" || p.name === "\u0648\u0631\u0648\u062F\u06CC");
+        if (!hasInbox) {
+          const inboxProject = {
+            id: "inbox",
+            name: "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC",
+            isInbox: true,
+            color: "var(--interactive-accent)",
+            viewMode: "kanban"
+          };
+          return [inboxProject, ...baseProjects];
+        }
+        return baseProjects;
+      },
       createProject: (project) => this.client().createProject(project),
       updateProject: (project) => this.client().updateProject(project),
       deleteProject: (projectId) => this.client().deleteProject(projectId),
@@ -16606,7 +16865,7 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       tasks: () => this.cache.tasks,
       habits: () => this.cache.habits,
       checkInHabit: async (habit, day) => {
-        const goal = Math.max(1, Number(habit.checkin?.goal ?? habit.goal ?? habit.target ?? 1));
+        const goal = resolveHabitGoal(habit);
         const current = Number(habit.checkin?.value ?? 0);
         const next = current >= goal ? 0 : Math.min(goal, current + Math.max(1, Number(habit.step ?? 1)));
         return this.checkInHabit(String(habit.id), day, { value: next, goal, status: next >= goal ? 2 : void 0 });
@@ -16615,7 +16874,33 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       setHabitProgress: async (habit, day, value, goal) => this.checkInHabit(String(habit.id), day, { value: Math.max(0, value), goal: Math.max(1, goal), status: value >= goal ? 2 : void 0 }),
       renderHabitBlock: async (element, dashboard, dayOverride) => this.renderHabitBlock(element, dashboard, dayOverride),
       openHabitEditor: (habit) => this.openHabitEditor(habit),
-      board: async (project) => (project ? this.cache.projectBoards[String(project.id)] : void 0) ?? this.client().projectBoard(project),
+      board: async (project) => {
+        if (!project) {
+          return {
+            project: { id: "", name: "\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u0698\u0647" },
+            columns: [],
+            tasks: []
+          };
+        }
+        const pid = String(project.id ?? "");
+        const isInbox = Boolean(project.isInbox || pid.toLowerCase() === "inbox" || project.name === "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC" || project.name === "\u0648\u0631\u0648\u062F\u06CC");
+        if (isInbox) {
+          if (this.cache.projectBoards.inbox) return this.cache.projectBoards.inbox;
+          if (this.cache.projectBoards[pid]) return this.cache.projectBoards[pid];
+          try {
+            const remote = await this.client().projectBoard({ id: "inbox", name: "\u0648\u0631\u0648\u062F\u06CC" });
+            if (remote) return remote;
+          } catch {
+          }
+          const inboxTasks = this.cache.tasks.filter((t) => Boolean(t.isInbox) || String(t.projectId ?? "").toLowerCase() === "inbox" || !t.projectId);
+          return {
+            project: { id: "inbox", name: project.name || "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC", isInbox: true },
+            columns: [{ id: "", name: "\u0648\u0631\u0648\u062F\u06CC", sortOrder: 0 }],
+            tasks: inboxTasks.map((t) => ({ ...t, isInbox: true, columnId: "" }))
+          };
+        }
+        return this.cache.projectBoards[pid] ?? await this.client().projectBoard(project);
+      },
       // This host is called by an explicit toolbar action. Let the central
       // sync layer report an honest success/fallback/error notification.
       refresh: async () => {
@@ -17211,11 +17496,6 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
         }
         checkins[habitId] = [...byStamp.values()].sort((a, b) => b.stamp - a.stamp);
       }
-      habits = habits.map((habit) => {
-        const recent = (webCheckins.get(String(habit.id)) ?? []).at(-1);
-        const goal = Number(recent?.goal ?? 0);
-        return goal > 0 ? { ...habit, goal } : habit;
-      });
     }
     const sectionNames = new Map(sections.map((section) => [section.id, section.name]));
     this.cache = {
@@ -17223,7 +17503,11 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       tasks,
       projects,
       projectBoards,
-      habits: activeHabits.map((habit) => ({ ...habit, sectionName: sectionNames.get(habit.sectionId) ?? habit.sectionName ?? "\u0628\u062F\u0648\u0646 \u062F\u0633\u062A\u0647" })),
+      habits: activeHabits.map((habit) => ({
+        ...habit,
+        goal: resolveHabitGoal(habit),
+        sectionName: sectionNames.get(habit.sectionId) ?? habit.sectionName ?? "\u0628\u062F\u0648\u0646 \u062F\u0633\u062A\u0647"
+      })),
       habitCheckins: checkins,
       pending: this.cache.pending,
       conflicts: this.cache.conflicts,
@@ -17240,7 +17524,17 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
     const execute = async () => {
       const client = this.client();
       if (type === "create") return client.createTask(payload);
-      if (type === "update") return client.updateTask(payload);
+      if (type === "update") {
+        const updatePayload = payload;
+        const prior = this.cache.tasks.find((t) => String(t.id) === String(updatePayload.id));
+        if (updatePayload.projectId && prior?.projectId && String(updatePayload.projectId) !== String(prior.projectId)) {
+          try {
+            await client.moveTask(String(prior.projectId), String(updatePayload.projectId), String(updatePayload.id));
+          } catch {
+          }
+        }
+        return client.updateTask(payload);
+      }
       if (type === "complete") {
         const p2 = payload;
         return client.completeTask(String(p2.projectId ?? ""), String(p2.id ?? ""));
@@ -17269,23 +17563,23 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       }
       if (type === "update") {
         const updatePayload = payload;
-        this.cache.tasks = this.cache.tasks.map((task) => task.id === updatePayload.id ? { ...task, ...updatePayload } : task);
-        const prior = this.cache.tasks.find((task) => task.id === updatePayload.id);
+        const prior = this.cache.tasks.find((task) => String(task.id) === String(updatePayload.id));
         const priorProjectId = prior?.projectId;
-        if (updatePayload.projectId && priorProjectId && updatePayload.projectId !== priorProjectId) {
+        this.cache.tasks = this.cache.tasks.map((task) => String(task.id) === String(updatePayload.id) ? { ...task, ...updatePayload } : task);
+        if (updatePayload.projectId && priorProjectId && String(updatePayload.projectId) !== String(priorProjectId)) {
           const oldBoard = this.cache.projectBoards[priorProjectId];
           if (oldBoard) {
-            oldBoard.tasks = (oldBoard.tasks ?? []).filter((task) => task.id !== updatePayload.id);
+            oldBoard.tasks = (oldBoard.tasks ?? []).filter((task) => String(task.id) !== String(updatePayload.id));
           }
           const newBoard = this.cache.projectBoards[updatePayload.projectId];
           if (newBoard) {
-            const updatedTask = this.cache.tasks.find((t) => t.id === updatePayload.id);
-            if (updatedTask && !(newBoard.tasks ?? []).some((t) => t.id === updatePayload.id)) {
+            const updatedTask = this.cache.tasks.find((t) => String(t.id) === String(updatePayload.id));
+            if (updatedTask && !(newBoard.tasks ?? []).some((t) => String(t.id) === String(updatePayload.id))) {
               newBoard.tasks = [...newBoard.tasks ?? [], updatedTask];
             }
           }
         } else {
-          for (const board of Object.values(this.cache.projectBoards)) board.tasks = (board.tasks ?? []).map((task) => task.id === updatePayload.id ? { ...task, ...updatePayload } : task);
+          for (const board of Object.values(this.cache.projectBoards)) board.tasks = (board.tasks ?? []).map((task) => String(task.id) === String(updatePayload.id) ? { ...task, ...updatePayload } : task);
         }
         bridgeEvents.emit("task:updated", { task: updatePayload });
       }
@@ -17605,7 +17899,12 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       this.subtaskActionsForEditor()
     );
     if (!draft) return null;
-    const payload = toTaskPayload({ ...current, ...draft }, this.settings.timeZone);
+    const payload = toTaskPayload({
+      ...current,
+      ...draft,
+      id: String(current.id ?? draft.id),
+      projectId: String(draft.projectId || current.projectId || "")
+    }, this.settings.timeZone);
     await this.updateTask(payload);
     return { ...current, ...payload };
   }
@@ -17677,8 +17976,26 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       encouragement: draft.encouragement || void 0
     };
     const updated = await this.client().updateHabit(habitId, payload);
-    const resolved = updated && typeof updated === "object" && updated.id ? updated : { ...draft, id: habitId };
+    const definedUpdated = updated && typeof updated === "object" ? Object.fromEntries(Object.entries(updated).filter(([, value]) => value !== void 0)) : {};
+    const resolved = { ...draft, ...definedUpdated, id: habitId };
+    const nextGoal = resolveHabitGoal(resolved);
+    resolved.goal = nextGoal;
     this.cache.habits = this.cache.habits.map((h) => String(h.id) === habitId ? { ...h, ...resolved } : h);
+    const todayStamp = Number(todayInZone(this.settings.timeZone).replaceAll("-", ""));
+    const existingCheckins = this.cache.habitCheckins[habitId];
+    if (Array.isArray(existingCheckins)) {
+      this.cache.habitCheckins[habitId] = existingCheckins.map((entry) => {
+        if (Number(entry.stamp) !== todayStamp) return entry;
+        const clampedValue = nextGoal === 1 ? Number(entry.value ?? 0) > 0 ? 1 : 0 : Number(entry.value ?? 0);
+        const completed = clampedValue >= nextGoal || nextGoal === 1 && Number(entry.status ?? 0) === 2 && clampedValue > 0;
+        return {
+          ...entry,
+          goal: nextGoal,
+          value: clampedValue,
+          status: completed ? 2 : 0
+        };
+      });
+    }
     await this.saveSettings();
     await this.refreshLocalSurfaces();
     void this.syncNow({ quiet: true });
@@ -17872,7 +18189,7 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
     const dates = Array.from({ length: days }, (_, index) => shiftIsoDay(start, index));
     const stamp = Number(day.replaceAll("-", ""));
     return this.cache.habits.map((habit) => {
-      const goal = Math.max(1, Number(habit.goal ?? 1));
+      const goal = resolveHabitGoal(habit);
       const entries = this.cache.habitCheckins[habit.id] ?? [];
       return {
         ...habit,
@@ -17897,7 +18214,7 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
         const remote = (documents ?? []).find((document2) => String(document2?.habitId) === habitId)?.checkins ?? [];
         if (remote.length || entries.length) {
           const byStamp = new Map(entries.map((entry) => [Number(entry.stamp), entry]));
-          for (const entry of remote) byStamp.set(Number(entry.stamp), { stamp: Number(entry.stamp), value: Number(entry.value ?? 0), goal: Number(entry.goal ?? habit.goal ?? 1), status: Number(entry.status ?? 0) });
+          for (const entry of remote) byStamp.set(Number(entry.stamp), { stamp: Number(entry.stamp), value: Number(entry.value ?? 0), goal: Number(entry.goal ?? resolveHabitGoal(habit)), status: Number(entry.status ?? 0) });
           entries = [...byStamp.values()];
           this.cache.habitCheckins[habitId] = entries;
           await this.saveSettings();
@@ -17907,7 +18224,7 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
     }
     const dates = [];
     for (let day = from; day <= to; day = shiftIsoDay(day, 1)) dates.push(day);
-    const goal = Math.max(1, Number(habit.goal ?? habit.target ?? 1));
+    const goal = resolveHabitGoal(habit);
     return dates.filter((day) => isHabitScheduledForCachedDay(habit, day)).map((day) => {
       const entry = entries.find((item) => Number(item.stamp) === Number(day.replaceAll("-", "")));
       const value = Number(entry?.value ?? 0);
@@ -17920,7 +18237,7 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
     const entries = this.cache.habitCheckins[habitId] ?? [];
     const dates = [];
     for (let day = from; day <= to; day = shiftIsoDay(day, 1)) dates.push(day);
-    const goal = Math.max(1, Number(habit.goal ?? habit.target ?? 1));
+    const goal = resolveHabitGoal(habit);
     return dates.filter((day) => isHabitScheduledForCachedDay(habit, day)).map((day) => {
       const entry = entries.find((item) => Number(item.stamp) === Number(day.replaceAll("-", "")));
       const value = Number(entry?.value ?? 0);
@@ -18395,7 +18712,7 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       if (webCheckins) habits = habits.map((habit) => {
         const entries = webCheckins.get(habit.id) ?? [];
         const checkin = entries.find((entry) => entry.stamp === Number(day.replaceAll("-", ""))) ?? habit.checkin;
-        const goal = Math.max(1, Number(habit.goal ?? 1));
+        const goal = resolveHabitGoal(habit);
         const history = habit.history?.map((entry) => {
           const recorded = entries.find((item) => item.stamp === Number(entry.date.replaceAll("-", "")));
           if (!recorded) return entry;
@@ -18477,7 +18794,7 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
           historyTotal: habit.history?.length ?? 0,
           showHistoryDots,
           onCheckIn: async (h, d) => {
-            const goal = Math.max(1, Number(h.checkin?.goal ?? h.goal ?? h.target ?? 1));
+            const goal = resolveHabitGoal(h);
             const currentValue = Number(h.checkin?.value ?? 0);
             const completed = h.checkin?.status === 2 || currentValue >= goal;
             const step = Math.max(1, Number(h.step ?? 1));

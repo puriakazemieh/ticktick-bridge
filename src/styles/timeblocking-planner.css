@@ -323,14 +323,26 @@
     overflow-x: auto;
     scrollbar-width: none;
   }
+  .ticktick-timeblock-content {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .ticktick-timeblock-grid-container {
+    min-height: 440px;
+    flex: 0 0 auto;
+  }
   .ticktick-timeblock-grid {
     grid-template-columns: 46px 1fr;
   }
   .ticktick-timeblock-drawer {
+    order: -1;
     width: 100%;
-    max-height: 140px;
+    max-height: none;
+    overflow: visible;
+    flex-shrink: 0;
     border-right: none;
-    border-top: 1px solid var(--tb-border-subtle);
+    border-bottom: 1px solid var(--tb-border-subtle);
+    box-sizing: border-box;
   }
 }
 

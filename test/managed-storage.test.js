@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
-import { backupPath, parseManagedBackupPath, publicManagedMetadata, selectExpiredBackups } from "../src/core/managed-storage.js";
+import { backupPath, parseManagedBackupPath, publicManagedMetadata, selectExcessBackups, selectExpiredBackups, selectExpiredCacheSnapshots } from "../src/core/managed-storage.js";
 
 test("retains today's UTC backup date and the nine preceding dates", () => {
   const now = new Date("2026-10-20T23:59:59.000Z");
@@ -116,5 +116,96 @@ test("legacy migration verifies byte length and keeps a failed source", async ()
     assert.equal(files.has("ticktick-backup-good.csv"), false);
     assert.equal(files.has(".ticktick/backups/legacy-root/ticktick-backup-good.csv"), true);
     assert.equal(files.has("ticktick-backup-bad.csv"), true);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("selectExpiredCacheSnapshots keeps only newest previous cache copies", () => {
+  const entries = [
+    ".ticktick/cache/full-cache.json",
+    ".ticktick/cache/full-cache.json.previous-1000",
+    ".ticktick/cache/full-cache.json.previous-3000",
+    ".ticktick/cache/full-cache.json.previous-2000",
+    ".ticktick/cache/full-cache.json.previous-5000",
+    ".ticktick/cache/full-cache.json.previous-4000",
+  ];
+  assert.deepEqual(selectExpiredCacheSnapshots(entries, 3), [
+    ".ticktick/cache/full-cache.json.previous-2000",
+    ".ticktick/cache/full-cache.json.previous-1000",
+  ]);
+  assert.deepEqual(selectExpiredCacheSnapshots(entries, 0), [
+    ".ticktick/cache/full-cache.json.previous-5000",
+    ".ticktick/cache/full-cache.json.previous-4000",
+    ".ticktick/cache/full-cache.json.previous-3000",
+    ".ticktick/cache/full-cache.json.previous-2000",
+    ".ticktick/cache/full-cache.json.previous-1000",
+  ]);
+});
+
+test("selectExcessBackups removes oldest valid backups beyond maxCount", () => {
+  const paths = [
+    backupPath("2026-10-20T01:00:00.000Z", "cache"),
+    backupPath("2026-10-20T02:00:00.000Z", "cache"),
+    backupPath("2026-10-20T03:00:00.000Z", "cache"),
+    backupPath("2026-10-20T04:00:00.000Z", "cache"),
+    ".ticktick/backups/legacy-root/old.csv",
+  ];
+  assert.deepEqual(selectExcessBackups(paths, 2), [
+    backupPath("2026-10-20T02:00:00.000Z", "cache"),
+    backupPath("2026-10-20T01:00:00.000Z", "cache"),
+  ]);
+});
+
+test("concurrent writePrivateCache calls serialize cleanly and prune previous snapshots", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ticktick-managed-storage-"));
+  try {
+    const ManagedStorage = loadManagedStorage(directory);
+    const files = new Map([
+      [".ticktick/cache/full-cache.json", JSON.stringify({ step: 0 })],
+      [".ticktick/cache/full-cache.json.previous-100", "{}"],
+      [".ticktick/cache/full-cache.json.previous-200", "{}"],
+      [".ticktick/cache/full-cache.json.previous-300", "{}"],
+      [".ticktick/cache/full-cache.json.previous-400", "{}"],
+    ]);
+    const storage = new ManagedStorage(memoryAdapter(files));
+    await Promise.all([
+      storage.writePrivateCache({ step: 1 }, 2),
+      storage.writePrivateCache({ step: 2 }, 2),
+      storage.writePrivateCache({ step: 3 }, 2),
+    ]);
+    assert.deepEqual(await storage.readPrivateCache(), { step: 3 });
+    const remainingPrevious = [...files.keys()].filter(path => path.startsWith(".ticktick/cache/full-cache.json.previous-")).sort();
+    assert.deepEqual(remainingPrevious, [
+      ".ticktick/cache/full-cache.json.previous-300",
+      ".ticktick/cache/full-cache.json.previous-400",
+    ]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("pruneEligibleManagedBackups enforces both calendar day limit and maxBackupCount", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ticktick-managed-storage-"));
+  try {
+    const ManagedStorage = loadManagedStorage(directory);
+    const files = new Map();
+    const adapter = {
+      ...memoryAdapter(files),
+      async list(path) {
+        if (path === ".ticktick/backups") {
+          const folders = new Set([...files.keys()].map(key => key.split("/").slice(0, 3).join("/")).filter(f => f.startsWith(".ticktick/backups/")));
+          return { files: [], folders: [...folders] };
+        }
+        return { files: [...files.keys()].filter(key => key.startsWith(`${path}/`) && !key.slice(path.length + 1).includes("/")), folders: [] };
+      },
+    };
+    const storage = new ManagedStorage(adapter);
+    await storage.writeSnapshot("cache", { n: 1 }, new Date("2026-10-01T01:00:00.000Z"));
+    await storage.writeSnapshot("cache", { n: 2 }, new Date("2026-10-20T01:00:00.000Z"));
+    await storage.writeSnapshot("cache", { n: 3 }, new Date("2026-10-20T02:00:00.000Z"));
+    await storage.writeSnapshot("cache", { n: 4 }, new Date("2026-10-20T03:00:00.000Z"));
+    const removed = await storage.pruneEligibleManagedBackups(new Date("2026-10-20T12:00:00.000Z"), 10, 2);
+    assert.equal(removed.length, 2);
+    assert.deepEqual([...files.keys()].sort(), [
+      backupPath("2026-10-20T02:00:00.000Z", "cache"),
+      backupPath("2026-10-20T03:00:00.000Z", "cache"),
+    ]);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

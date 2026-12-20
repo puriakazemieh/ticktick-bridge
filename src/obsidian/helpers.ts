@@ -68,6 +68,22 @@ export function habitIcon(icon: unknown) {
   return "✓";
 }
 
+/** Resolve the authoritative daily goal for a habit, preferring the habit's own
+ * current type/goal definition over stale historical check-in snapshots. */
+export function resolveHabitGoal(habit: Partial<TickTickHabit> | null | undefined): number {
+  if (!habit) return 1;
+  if (String(habit.type ?? "").toLowerCase() === "boolean") return 1;
+  const definedGoal = Number(habit.goal ?? habit.target ?? 0);
+  if (Number.isFinite(definedGoal) && definedGoal > 0) {
+    return Math.max(1, definedGoal);
+  }
+  const checkinGoal = Number(habit.checkin?.goal ?? 0);
+  if (Number.isFinite(checkinGoal) && checkinGoal > 0) {
+    return Math.max(1, checkinGoal);
+  }
+  return 1;
+}
+
 export function habitDashboardSection(habit: { sectionName?: unknown }) {
   return String(habit.sectionName ?? "بدون دسته");
 }
@@ -275,25 +291,96 @@ export function toggleMarkdownCheckboxAtIndex(markdown: string, index: number): 
   });
 }
 
+function getTimeZoneOffsetString(timeZone: string, date = new Date()): string {
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset"
+    });
+    const parts = formatter.formatToParts(date);
+    const tzPart = parts.find(p => p.type === "timeZoneName")?.value;
+    if (tzPart) {
+      const match = tzPart.match(/GMT([+-])(\d{1,2}):?(\d{2})?/);
+      if (match) {
+        const sign = match[1];
+        const hours = match[2].padStart(2, "0");
+        const mins = (match[3] || "00").padStart(2, "0");
+        return `${sign}${hours}${mins}`;
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return "+0330";
+}
+
 export function toTaskPayload(draft: TaskDraft, timeZone: string) {
-  const { projectName, dueDate, reminderTime, reminders: _reminders, ...task } = draft as TaskDraft & { projectName?: string; reminderTime?: string; reminders?: string[] };
-  const day = String(dueDate ?? "").slice(0, 10);
-  return {
-    ...task,
-    title: String(task.title ?? "").trim(),
-    desc: String(task.desc || task.content || "").trim(),
-    content: "",
-    projectId: task.projectId,
-    columnId: draft.columnId !== undefined ? (draft.columnId || null) : (task.columnId ?? null),
-    parentId: draft.parentId !== undefined ? (draft.parentId || null) : (task.parentId ?? null),
-    dueDate: day ? `${day}T00:00:00+0330` : null,
-    startDate: task.startDate ?? null,
+  const description = String(draft.desc ?? draft.content ?? "").trim();
+  const rawDue = draft.dueDate ? String(draft.dueDate).trim() : null;
+  const day = rawDue && /^\d{4}-\d{2}-\d{2}/.test(rawDue) ? rawDue.slice(0, 10) : null;
+  const tzOffset = getTimeZoneOffsetString(timeZone);
+  const isTimed = !draft.isAllDay && Boolean(rawDue && rawDue.includes("T") && !rawDue.includes("00:00:00"));
+  const dueDate = day ? (isTimed ? rawDue : `${day}T00:00:00${tzOffset}`) : null;
+
+  let startDate = draft.startDate ? String(draft.startDate).trim() : null;
+  if (!dueDate) {
+    startDate = null;
+  } else if (startDate) {
+    const startDay = startDate.slice(0, 10);
+    if (day && startDay > day) {
+      startDate = null;
+    }
+  }
+
+  const reminderTime = (draft as any).reminderTime;
+  const reminders = reminderTime
+    ? [reminderTrigger(reminderTime)]
+    : (Array.isArray(draft.reminders) ? draft.reminders.map(String).filter(Boolean) : []);
+
+  const repeatFlag = draft.repeatFlag ? String(draft.repeatFlag).trim() : null;
+  const tags = Array.isArray(draft.tags)
+    ? draft.tags.map(String).map(t => t.replace(/^[#＃]/, "").trim()).filter(Boolean)
+    : (draft.tags ? [String(draft.tags).replace(/^[#＃]/, "").trim()].filter(Boolean) : undefined);
+
+  const cleanItems = Array.isArray(draft.items)
+    ? draft.items.map(item => ({
+        ...(item.id ? { id: String(item.id) } : {}),
+        title: String(item.title ?? ""),
+        status: Number(item.status ?? 0)
+      }))
+    : undefined;
+
+  const payload: Record<string, any> = {
+    title: String(draft.title ?? "").trim(),
+    desc: description,
+    content: description,
+    projectId: String(draft.projectId ?? ""),
     timeZone,
-    isAllDay: true,
-    reminders: reminderTime ? [reminderTrigger(reminderTime)] : [],
-    repeatFlag: String(task.repeatFlag ?? "").trim() || null,
-    tags: Array.isArray(task.tags) ? task.tags : (task.tags ? [String(task.tags)] : undefined)
+    isAllDay: !isTimed,
+    priority: Number(draft.priority ?? 0),
+    dueDate,
+    startDate,
+    reminders,
+    repeatFlag,
   };
+
+  if (draft.id) {
+    payload.id = String(draft.id);
+  }
+  if (draft.columnId !== undefined) {
+    payload.columnId = draft.columnId ? String(draft.columnId) : null;
+  }
+  if (draft.parentId !== undefined) {
+    payload.parentId = draft.parentId ? String(draft.parentId) : null;
+  }
+  if (tags && tags.length > 0) {
+    payload.tags = tags;
+  }
+  if (cleanItems && cleanItems.length > 0) {
+    payload.items = cleanItems;
+  }
+
+  return payload as Partial<TickTickTask> & { id?: string; projectId: string; title: string };
 }
 
 export function publicCacheMetadata(cache: BridgeCache) {

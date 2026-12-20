@@ -492,9 +492,11 @@ export class TaskDetailsModal extends Modal {
       editBtn.createSpan({ text: "ویرایش تسک" });
       editBtn.addEventListener("click", async () => {
         try {
-          await this.actions.edit?.(this.task);
-          await this.actions.changed?.();
-          this.close();
+          const res = await this.actions.edit?.(this.task);
+          if (res !== null) {
+            await this.actions.changed?.();
+            this.close();
+          }
         } catch (error) {
           new Notice(error instanceof Error ? error.message : "ویرایش تسک ناموفق بود.");
         }

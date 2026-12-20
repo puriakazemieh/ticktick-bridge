@@ -1,4 +1,4 @@
-import { setIcon, WorkspaceLeaf, Notice } from "obsidian";
+import { setIcon, WorkspaceLeaf, Notice, Platform } from "obsidian";
 import {
   PROJECT_BOARD_VIEW_TYPE,
   PLANNER_VIEW_TYPE,
@@ -320,11 +320,89 @@ export class WorkspaceHeader {
 
     // Attach workspace-wide horizontal swipe containment to prevent Obsidian mobile drawer hijacking
     const viewRoot = this.container.closest<HTMLElement>(".ticktick-workspace-view-root") ?? this.container;
+
+    const updateSafeAreaTop = () => {
+      const isMobile =
+        Platform.isMobile ||
+        document.body.classList.contains("is-mobile") ||
+        document.body.classList.contains("is-phone") ||
+        document.body.classList.contains("is-tablet");
+      if (!isMobile) {
+        viewRoot.removeClass("tb-needs-safe-top");
+        viewRoot.removeClass("tb-has-view-header");
+        this.container.style.removeProperty("--tb-safe-top-fallback");
+        return;
+      }
+
+      const rootRect = viewRoot.getBoundingClientRect();
+      if (rootRect.height === 0) return;
+
+      // If Obsidian's own header/chrome already pushes our view down below the status bar,
+      // do not add extra top padding.
+      if (rootRect.top >= 34) {
+        viewRoot.addClass("tb-has-view-header");
+        viewRoot.removeClass("tb-needs-safe-top");
+        this.container.style.setProperty("--tb-safe-top-fallback", "0px");
+        return;
+      }
+
+      viewRoot.removeClass("tb-has-view-header");
+      viewRoot.addClass("tb-needs-safe-top");
+
+      const drawer = document.querySelector<HTMLElement>(
+        ".workspace-drawer, .workspace-drawer-header, .mod-left-split"
+      );
+      const drawerPad = drawer ? parseFloat(window.getComputedStyle(drawer).paddingTop || "0") : 0;
+      const fallbackPx = Math.max(44, Math.round(drawerPad));
+      this.container.style.setProperty("--tb-safe-top-fallback", `${fallbackPx}px`);
+    };
+
+    // Apply initial mobile class immediately before first paint, then refine after layout
+    if (
+      Platform.isMobile ||
+      document.body.classList.contains("is-mobile") ||
+      document.body.classList.contains("is-phone")
+    ) {
+      viewRoot.addClass("tb-needs-safe-top");
+    }
+    window.requestAnimationFrame(() => updateSafeAreaTop());
+    window.setTimeout(() => updateSafeAreaTop(), 120);
+
+    if (typeof ResizeObserver !== "undefined" && !(viewRoot as unknown as { _tbSafeAreaObserver?: ResizeObserver })._tbSafeAreaObserver) {
+      const observer = new ResizeObserver(() => updateSafeAreaTop());
+      observer.observe(viewRoot);
+      (viewRoot as unknown as { _tbSafeAreaObserver?: ResizeObserver })._tbSafeAreaObserver = observer;
+    }
+
     attachHorizontalSwipeGuard(viewRoot);
 
     return header;
   }
 }
+
+const HORIZONTAL_SCROLL_SELECTOR = [
+  ".ticktick-workspace-tabs-bar",
+  ".ticktick-workspace-nav-wrapper",
+  ".tb-segmented-control",
+  ".ticktick-project-columns",
+  ".ticktick-planner-days",
+  ".ticktick-planner-month",
+  ".ticktick-planner-days-scroll",
+  ".ticktick-planner-month-scroll",
+  ".ticktick-timeline-scroll-area",
+  ".ticktick-timeline-grid",
+  ".ticktick-timeline-canvas",
+  ".ticktick-timeline-backlog-panel",
+  ".ticktick-planner-filters",
+  ".ticktick-shared-filter-bar",
+  ".overview-calendar",
+  ".ticktick-backlog-cards",
+  ".ticktick-timeblock-actions",
+  ".ticktick-timeblock-grid",
+  ".ticktick-activity-heatmap-scroll",
+  ".ticktick-review-horizontal-scroll",
+  "[data-horizontal-scroll]"
+].join(", ");
 
 /**
  * Attaches a gesture guard to a view root that prevents Obsidian Mobile's global
@@ -348,6 +426,17 @@ export function attachHorizontalSwipeGuard(rootEl: HTMLElement): void {
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       isHorizontal = false;
+
+      const target = e.target as HTMLElement | null;
+      const scrollableAncestor = target?.closest<HTMLElement>(HORIZONTAL_SCROLL_SELECTOR);
+      if (
+        scrollableAncestor &&
+        (scrollableAncestor.scrollWidth > scrollableAncestor.clientWidth + 1 ||
+          scrollableAncestor.matches(".ticktick-timeline-scroll-area, .ticktick-timeline-canvas, .ticktick-workspace-tabs-bar"))
+      ) {
+        // Stop Obsidian Mobile's drawer recognizer from capturing the touch start
+        e.stopPropagation();
+      }
     },
     { passive: true }
   );
@@ -366,9 +455,7 @@ export function attachHorizontalSwipeGuard(rootEl: HTMLElement): void {
 
       if (isHorizontal) {
         const target = e.target as HTMLElement | null;
-        const scrollableAncestor = target?.closest(
-          ".ticktick-workspace-tabs-bar, .ticktick-workspace-nav-wrapper, .tb-segmented-control, .ticktick-project-columns, .ticktick-planner-days, .ticktick-planner-month, .ticktick-planner-days-scroll, .ticktick-planner-month-scroll, .overview-calendar, .ticktick-backlog-cards, .ticktick-timeblock-actions, .ticktick-timeblock-grid, .ticktick-activity-heatmap-scroll, .ticktick-review-horizontal-scroll, [data-horizontal-scroll]"
-        );
+        const scrollableAncestor = target?.closest(HORIZONTAL_SCROLL_SELECTOR);
         if (scrollableAncestor) {
           // Prevent Obsidian Mobile from opening the left/right drawer when user is scrolling content
           e.stopPropagation();

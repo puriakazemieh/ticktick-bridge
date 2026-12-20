@@ -40,6 +40,8 @@ export interface BridgeSettings {
   enableDueReminders?: boolean;
   reminderLeadMinutes?: number;
   enableReminderChime?: boolean;
+  maxCacheSnapshots?: number;
+  maxBackupCount?: number;
 }
 
 export interface TaskFilterState {

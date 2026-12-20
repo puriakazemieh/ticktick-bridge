@@ -1100,15 +1100,15 @@ button.ticktick-habit-progress::before {
   border: 1px solid color-mix(in srgb, var(--background-modifier-border) 30%, transparent);
 }
 
-.ticktick-project-header {
+.ticktick-project-plans .ticktick-project-header {
   display: flex;
   align-items: center;
   gap: 0.7rem;
   margin-bottom: 0.9rem;
 }
 
-.ticktick-project-header > div { flex: 1; min-width: 0; }
-.ticktick-project-header small { color: var(--text-muted); }
+.ticktick-project-plans .ticktick-project-header > div { flex: 1; min-width: 0; }
+.ticktick-project-plans .ticktick-project-header small { color: var(--text-muted); }
 
 .ticktick-project-schedule-note {
   margin-bottom: 0.6rem;

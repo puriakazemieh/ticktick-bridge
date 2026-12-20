@@ -223,8 +223,8 @@
 
 @media (max-width: 620px) {
   .ticktick-project-plans { padding: 0.65rem; }
-  .ticktick-project-header { flex-wrap: wrap; }
-  .ticktick-project-header > div { order: -1; flex-basis: 100%; }
+  .ticktick-project-plans .ticktick-project-header { flex-wrap: wrap; }
+  .ticktick-project-plans .ticktick-project-header > div { order: -1; flex-basis: 100%; }
   .ticktick-project-summary { grid-template-columns: 2.5rem minmax(0, 1fr); }
   .ticktick-project-summary-due { grid-column: 2; }
 }
@@ -568,6 +568,9 @@
   overflow: auto;
   position: relative;
   cursor: grab;
+  touch-action: pan-x pan-y !important;
+  overscroll-behavior-x: contain !important;
+  -webkit-overflow-scrolling: touch !important;
 }
 
 .ticktick-timeline-scroll-area.is-panning {

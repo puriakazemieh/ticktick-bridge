@@ -6,7 +6,7 @@
 
 import { Notice, setIcon } from "obsidian";
 import type { TickTickHabit } from "../types/ticktick";
-import { habitDashboardSection } from "./helpers";
+import { habitDashboardSection, resolveHabitGoal } from "./helpers";
 
 export interface UnifiedHabitOptions {
   habit: TickTickHabit;
@@ -62,7 +62,7 @@ export function resolveHabitGlyph(habit: Partial<TickTickHabit>): string {
 /** Renders a unified, modern habit card component */
 export function renderUnifiedHabitCard(parent: HTMLElement, options: UnifiedHabitOptions): HTMLElement {
   const { habit, day, variant = "dashboard", onCheckIn, onOpenDetails } = options;
-  const goal = Math.max(1, Number(habit.checkin?.goal ?? habit.goal ?? habit.target ?? 1));
+  const goal = resolveHabitGoal(habit);
   const currentValue = Number(habit.checkin?.value ?? 0);
   const completed = Number(habit.checkin?.status ?? 0) === 2 || currentValue >= goal;
   const progress = Math.min(1, Math.max(0, currentValue / goal));

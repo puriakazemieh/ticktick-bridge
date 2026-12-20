@@ -38,4 +38,6 @@ export const DEFAULT_SETTINGS: BridgeSettings = {
   enableDueReminders: true,
   reminderLeadMinutes: 5,
   enableReminderChime: true,
+  maxCacheSnapshots: 5,
+  maxBackupCount: 100,
 };

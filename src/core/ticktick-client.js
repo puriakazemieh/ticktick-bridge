@@ -79,6 +79,13 @@ export class TickTickClient {
     if (!task?.id) throw new Error("Task id is required for update.");
     return this.request(`/task/${encodeURIComponent(task.id)}`, { method: "POST", body: task });
   }
+  moveTask(fromProjectId, toProjectId, taskId) {
+    if (!fromProjectId || !toProjectId || !taskId) throw new Error("fromProjectId, toProjectId and taskId are required.");
+    return this.request("/task/move", {
+      method: "POST",
+      body: [{ fromProjectId, toProjectId, taskId }]
+    });
+  }
   deleteTask(projectId, taskId) {
     return this.request(`/project/${encodeURIComponent(projectId)}/task/${encodeURIComponent(taskId)}`, { method: "DELETE" });
   }

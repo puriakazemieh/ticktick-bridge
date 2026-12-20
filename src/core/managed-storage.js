@@ -47,3 +47,26 @@ export function selectExpiredBackups(entries, now, keepCalendarDays = 10) {
     return parsed && !retained.has(parsed.date);
   });
 }
+
+export function selectExcessBackups(entries, maxCount = 100) {
+  const limit = Math.max(1, Math.floor(Number(maxCount) || 100));
+  const valid = entries
+    .map(entry => typeof entry === "string" ? entry : entry?.path)
+    .filter(path => Boolean(parseManagedBackupPath(path)))
+    .sort((left, right) => right.localeCompare(left));
+  return valid.slice(limit);
+}
+
+export function selectExpiredCacheSnapshots(entries, maxSnapshots = 5) {
+  const limit = Math.max(0, Math.floor(Number.isFinite(Number(maxSnapshots)) ? Number(maxSnapshots) : 5));
+  const previousPattern = /^\.ticktick\/cache\/full-cache\.json\.previous-(\d+)$/;
+  const snapshots = entries
+    .map(entry => {
+      const path = String(typeof entry === "string" ? entry : entry?.path ?? "");
+      const match = previousPattern.exec(path);
+      return match ? { path, timestamp: Number(match[1]) } : null;
+    })
+    .filter(Boolean)
+    .sort((left, right) => right.timestamp - left.timestamp || right.path.localeCompare(left.path));
+  return snapshots.slice(limit).map(item => item.path);
+}

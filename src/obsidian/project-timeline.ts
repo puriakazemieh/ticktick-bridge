@@ -481,7 +481,7 @@ export class ProjectTimeline {
     let initialScrollLeft = 0;
 
     const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.pointerType === "touch") return;
       const target = e.target as HTMLElement;
       if (target.closest(".ticktick-timeline-bar, .ticktick-timeline-handle, button, input, .ticktick-backlog-card")) {
         return;

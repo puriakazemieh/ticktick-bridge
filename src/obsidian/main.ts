@@ -26,6 +26,7 @@ import {
   cleanTaskDescription,
   cleanTaskTitle,
   habitIcon,
+  resolveHabitGoal,
   habitDashboardSection,
   habitDashboardGroup,
   habitDashboardGroupLabel,
@@ -273,14 +274,16 @@ export default class TickTickBridgePlugin extends Plugin {
 
   async createPrewriteSnapshot(purpose: string, payload: unknown) {
     const path = await this.managedStorage.writeSnapshot(purpose, payload);
-    try { await this.managedStorage.pruneEligibleManagedBackups(); } catch { /* a completed save remains valid if retention cleanup fails */ }
+    const maxBackupCount = Math.max(10, Math.min(2000, Math.floor(Number(this.settings.maxBackupCount ?? 100) || 100)));
+    try { await this.managedStorage.pruneEligibleManagedBackups(new Date(), 10, maxBackupCount); } catch { /* a completed save remains valid if retention cleanup fails */ }
     return path;
   }
 
   async saveSettings() {
     // This deliberately contains only public cache metadata; plugin settings and
     // queued request bodies can contain TickTick credentials or private text.
-    await this.managedStorage.writePrivateCache(this.cache);
+    const maxCacheSnapshots = Math.max(0, Math.min(50, Math.floor(Number.isFinite(Number(this.settings.maxCacheSnapshots)) ? Number(this.settings.maxCacheSnapshots) : 5)));
+    await this.managedStorage.writePrivateCache(this.cache, maxCacheSnapshots);
     await this.createPrewriteSnapshot("cache", publicCacheMetadata(this.cache));
     await this.saveData({ ...this.settings, cache: publicCacheMetadata(this.cache) });
   }
@@ -381,7 +384,7 @@ export default class TickTickBridgePlugin extends Plugin {
       updateTask: async (mutation: Partial<TickTickTask>) => this.updateTask(mutation),
       habits: (day: string) => this.cachedHabitsForDay(day),
       checkInHabit: async (habit: TickTickHabit, day: string) => {
-        const goal = Math.max(1, Number(habit.checkin?.goal ?? habit.goal ?? habit.target ?? 1));
+        const goal = resolveHabitGoal(habit);
         const current = Number(habit.checkin?.value ?? 0);
         const next = current >= goal ? 0 : Math.min(goal, current + Math.max(1, Number(habit.step ?? 1)));
         return this.checkInHabit(String(habit.id), day, { value: next, goal, status: next >= goal ? 2 : undefined });
@@ -407,7 +410,21 @@ export default class TickTickBridgePlugin extends Plugin {
       app: this.app,
       timeZone: this.settings.timeZone,
       firstWeekday: 6,
-      projects: async () => this.cache.projects.length ? this.cache.projects : this.client().listProjects(),
+      projects: async () => {
+        const baseProjects = (this.cache.projects.length ? this.cache.projects : await this.client().listProjects()) ?? [];
+        const hasInbox = baseProjects.some((p: TickTickProject) => p.isInbox || String(p.id ?? "").toLowerCase() === "inbox" || p.name === "صندوق ورودی" || p.name === "ورودی");
+        if (!hasInbox) {
+          const inboxProject: TickTickProject = {
+            id: "inbox",
+            name: "صندوق ورودی",
+            isInbox: true,
+            color: "var(--interactive-accent)",
+            viewMode: "kanban",
+          };
+          return [inboxProject, ...baseProjects];
+        }
+        return baseProjects;
+      },
       createProject: (project: Partial<TickTickProject>) => this.client().createProject(project),
       updateProject: (project: Partial<TickTickProject>) => this.client().updateProject(project),
       deleteProject: (projectId: string) => this.client().deleteProject(projectId),
@@ -415,7 +432,7 @@ export default class TickTickBridgePlugin extends Plugin {
       tasks: () => this.cache.tasks,
       habits: () => this.cache.habits,
       checkInHabit: async (habit: TickTickHabit, day: string) => {
-        const goal = Math.max(1, Number(habit.checkin?.goal ?? habit.goal ?? habit.target ?? 1));
+        const goal = resolveHabitGoal(habit);
         const current = Number(habit.checkin?.value ?? 0);
         const next = current >= goal ? 0 : Math.min(goal, current + Math.max(1, Number(habit.step ?? 1)));
         return this.checkInHabit(String(habit.id), day, { value: next, goal, status: next >= goal ? 2 : undefined });
@@ -424,7 +441,34 @@ export default class TickTickBridgePlugin extends Plugin {
       setHabitProgress: async (habit: TickTickHabit, day: string, value: number, goal: number) => this.checkInHabit(String(habit.id), day, { value: Math.max(0, value), goal: Math.max(1, goal), status: value >= goal ? 2 : undefined }),
       renderHabitBlock: async (element: HTMLElement, dashboard?: boolean, dayOverride?: string) => this.renderHabitBlock(element, dashboard, dayOverride),
       openHabitEditor: (habit?: TickTickHabit) => this.openHabitEditor(habit),
-      board: async (project: TickTickProject | undefined) => (project ? this.cache.projectBoards[String(project.id)] : undefined) ?? this.client().projectBoard(project as any),
+      board: async (project: TickTickProject | undefined): Promise<ProjectBoardData> => {
+        if (!project) {
+          return {
+            project: { id: "", name: "بدون پروژه" },
+            columns: [],
+            tasks: []
+          };
+        }
+        const pid = String(project.id ?? "");
+        const isInbox = Boolean(project.isInbox || pid.toLowerCase() === "inbox" || project.name === "صندوق ورودی" || project.name === "ورودی");
+        if (isInbox) {
+          if (this.cache.projectBoards.inbox) return this.cache.projectBoards.inbox;
+          if (this.cache.projectBoards[pid]) return this.cache.projectBoards[pid];
+          try {
+            const remote = await this.client().projectBoard({ id: "inbox", name: "ورودی" });
+            if (remote) return remote;
+          } catch {
+            // fallback if offline or request fails
+          }
+          const inboxTasks = this.cache.tasks.filter(t => Boolean(t.isInbox) || String(t.projectId ?? "").toLowerCase() === "inbox" || !t.projectId);
+          return {
+            project: { id: "inbox", name: project.name || "صندوق ورودی", isInbox: true },
+            columns: [{ id: "", name: "ورودی", sortOrder: 0 }],
+            tasks: inboxTasks.map(t => ({ ...t, isInbox: true, columnId: "" })),
+          };
+        }
+        return this.cache.projectBoards[pid] ?? await this.client().projectBoard(project as any);
+      },
       // This host is called by an explicit toolbar action. Let the central
       // sync layer report an honest success/fallback/error notification.
       refresh: async () => { await this.syncNow(); },
@@ -1050,11 +1094,6 @@ export default class TickTickBridgePlugin extends Plugin {
         }
         checkins[habitId] = [...byStamp.values()].sort((a, b) => b.stamp - a.stamp);
       }
-      habits = habits.map((habit: TickTickHabit) => {
-        const recent = (webCheckins.get(String(habit.id)) ?? []).at(-1);
-        const goal = Number(recent?.goal ?? 0);
-        return goal > 0 ? { ...habit, goal } : habit;
-      });
     }
     const sectionNames = new Map(sections.map((section: { id: string; name: string }) => [section.id, section.name]));
     this.cache = {
@@ -1062,7 +1101,11 @@ export default class TickTickBridgePlugin extends Plugin {
       tasks,
       projects,
       projectBoards,
-      habits: activeHabits.map((habit: TickTickHabit) => ({ ...habit, sectionName: sectionNames.get(habit.sectionId) ?? habit.sectionName ?? "بدون دسته" })),
+      habits: activeHabits.map((habit: TickTickHabit) => ({
+        ...habit,
+        goal: resolveHabitGoal(habit),
+        sectionName: sectionNames.get(habit.sectionId) ?? habit.sectionName ?? "بدون دسته"
+      })),
       habitCheckins: checkins,
       pending: this.cache.pending,
       conflicts: this.cache.conflicts,
@@ -1080,7 +1123,18 @@ export default class TickTickBridgePlugin extends Plugin {
     const execute = async () => {
       const client = this.client();
       if (type === "create") return client.createTask(payload);
-      if (type === "update") return client.updateTask(payload);
+      if (type === "update") {
+        const updatePayload = payload as Partial<TickTickTask> & { id: string };
+        const prior = this.cache.tasks.find(t => String(t.id) === String(updatePayload.id));
+        if (updatePayload.projectId && prior?.projectId && String(updatePayload.projectId) !== String(prior.projectId)) {
+          try {
+            await (client as any).moveTask(String(prior.projectId), String(updatePayload.projectId), String(updatePayload.id));
+          } catch {
+            // fallback if moveTask endpoint is unsupported or fails
+          }
+        }
+        return client.updateTask(payload);
+      }
       if (type === "complete") {
         const p = payload as { projectId?: string; id?: string };
         return client.completeTask(String(p.projectId ?? ""), String(p.id ?? ""));
@@ -1109,23 +1163,23 @@ export default class TickTickBridgePlugin extends Plugin {
       }
       if (type === "update") {
         const updatePayload = payload as Partial<TickTickTask> & { id: string };
-        this.cache.tasks = this.cache.tasks.map(task => task.id === updatePayload.id ? { ...task, ...updatePayload } : task);
-        const prior = this.cache.tasks.find(task => task.id === updatePayload.id);
+        const prior = this.cache.tasks.find(task => String(task.id) === String(updatePayload.id));
         const priorProjectId = prior?.projectId;
-        if (updatePayload.projectId && priorProjectId && updatePayload.projectId !== priorProjectId) {
+        this.cache.tasks = this.cache.tasks.map(task => String(task.id) === String(updatePayload.id) ? { ...task, ...updatePayload } : task);
+        if (updatePayload.projectId && priorProjectId && String(updatePayload.projectId) !== String(priorProjectId)) {
           const oldBoard = this.cache.projectBoards[priorProjectId];
           if (oldBoard) {
-            oldBoard.tasks = (oldBoard.tasks ?? []).filter((task: TickTickTask) => task.id !== updatePayload.id);
+            oldBoard.tasks = (oldBoard.tasks ?? []).filter((task: TickTickTask) => String(task.id) !== String(updatePayload.id));
           }
           const newBoard = this.cache.projectBoards[updatePayload.projectId];
           if (newBoard) {
-            const updatedTask = this.cache.tasks.find(t => t.id === updatePayload.id);
-            if (updatedTask && !(newBoard.tasks ?? []).some(t => t.id === updatePayload.id)) {
+            const updatedTask = this.cache.tasks.find(t => String(t.id) === String(updatePayload.id));
+            if (updatedTask && !(newBoard.tasks ?? []).some(t => String(t.id) === String(updatePayload.id))) {
               newBoard.tasks = [...(newBoard.tasks ?? []), updatedTask];
             }
           }
         } else {
-          for (const board of Object.values(this.cache.projectBoards)) board.tasks = (board.tasks ?? []).map((task: TickTickTask) => task.id === updatePayload.id ? { ...task, ...updatePayload } : task);
+          for (const board of Object.values(this.cache.projectBoards)) board.tasks = (board.tasks ?? []).map((task: TickTickTask) => String(task.id) === String(updatePayload.id) ? { ...task, ...updatePayload } : task);
         }
         bridgeEvents.emit("task:updated", { task: updatePayload });
       }
@@ -1466,7 +1520,12 @@ export default class TickTickBridgePlugin extends Plugin {
       this.subtaskActionsForEditor()
     );
     if (!draft) return null;
-    const payload = toTaskPayload({ ...current, ...draft }, this.settings.timeZone);
+    const payload = toTaskPayload({
+      ...current,
+      ...draft,
+      id: String(current.id ?? (draft as any).id),
+      projectId: String(draft.projectId || current.projectId || "")
+    }, this.settings.timeZone);
     await this.updateTask(payload);
     return { ...current, ...payload };
   }
@@ -1542,8 +1601,32 @@ export default class TickTickBridgePlugin extends Plugin {
       encouragement: draft.encouragement || undefined
     };
     const updated = (await this.client().updateHabit(habitId, payload)) as TickTickHabit;
-    const resolved = (updated && typeof updated === "object" && updated.id) ? updated : { ...draft, id: habitId };
+    const definedUpdated = updated && typeof updated === "object"
+      ? Object.fromEntries(Object.entries(updated).filter(([, value]) => value !== undefined))
+      : {};
+    const resolved = { ...draft, ...definedUpdated, id: habitId } as TickTickHabit;
+    const nextGoal = resolveHabitGoal(resolved);
+    resolved.goal = nextGoal;
     this.cache.habits = this.cache.habits.map(h => String(h.id) === habitId ? { ...h, ...resolved } : h);
+
+    // Sync today's cached check-in goal/progress so changing from multi-step to single-step
+    // (or changing goal count) takes effect immediately across all surfaces.
+    const todayStamp = Number(todayInZone(this.settings.timeZone).replaceAll("-", ""));
+    const existingCheckins = this.cache.habitCheckins[habitId];
+    if (Array.isArray(existingCheckins)) {
+      this.cache.habitCheckins[habitId] = existingCheckins.map(entry => {
+        if (Number(entry.stamp) !== todayStamp) return entry;
+        const clampedValue = nextGoal === 1 ? (Number(entry.value ?? 0) > 0 ? 1 : 0) : Number(entry.value ?? 0);
+        const completed = clampedValue >= nextGoal || (nextGoal === 1 && Number(entry.status ?? 0) === 2 && clampedValue > 0);
+        return {
+          ...entry,
+          goal: nextGoal,
+          value: clampedValue,
+          status: completed ? 2 : 0
+        };
+      });
+    }
+
     await this.saveSettings();
     await this.refreshLocalSurfaces();
     void this.syncNow({ quiet: true });
@@ -1758,7 +1841,7 @@ export default class TickTickBridgePlugin extends Plugin {
     const dates = Array.from({ length: days }, (_, index) => shiftIsoDay(start, index));
     const stamp = Number(day.replaceAll("-", ""));
     return this.cache.habits.map(habit => {
-      const goal = Math.max(1, Number(habit.goal ?? 1));
+      const goal = resolveHabitGoal(habit);
       const entries = this.cache.habitCheckins[habit.id] ?? [];
       return {
         ...habit,
@@ -1784,7 +1867,7 @@ export default class TickTickBridgePlugin extends Plugin {
         const remote = (documents ?? []).find((document: { habitId?: string; checkins?: CachedHabitCheckin[] }) => String(document?.habitId) === habitId)?.checkins ?? [];
         if (remote.length || entries.length) {
           const byStamp = new Map(entries.map(entry => [Number(entry.stamp), entry]));
-          for (const entry of remote) byStamp.set(Number(entry.stamp), { stamp: Number(entry.stamp), value: Number(entry.value ?? 0), goal: Number(entry.goal ?? habit.goal ?? 1), status: Number(entry.status ?? 0) });
+          for (const entry of remote) byStamp.set(Number(entry.stamp), { stamp: Number(entry.stamp), value: Number(entry.value ?? 0), goal: Number(entry.goal ?? resolveHabitGoal(habit)), status: Number(entry.status ?? 0) });
           entries = [...byStamp.values()];
           this.cache.habitCheckins[habitId] = entries;
           await this.saveSettings();
@@ -1795,7 +1878,7 @@ export default class TickTickBridgePlugin extends Plugin {
     }
     const dates: string[] = [];
     for (let day = from; day <= to; day = shiftIsoDay(day, 1)) dates.push(day);
-    const goal = Math.max(1, Number(habit.goal ?? habit.target ?? 1));
+    const goal = resolveHabitGoal(habit);
     return dates.filter(day => isHabitScheduledForCachedDay(habit, day)).map(day => {
       const entry = entries.find(item => Number(item.stamp) === Number(day.replaceAll("-", "")));
       const value = Number(entry?.value ?? 0);
@@ -1809,7 +1892,7 @@ export default class TickTickBridgePlugin extends Plugin {
     const entries = this.cache.habitCheckins[habitId] ?? [];
     const dates: string[] = [];
     for (let day = from; day <= to; day = shiftIsoDay(day, 1)) dates.push(day);
-    const goal = Math.max(1, Number(habit.goal ?? habit.target ?? 1));
+    const goal = resolveHabitGoal(habit);
     return dates.filter(day => isHabitScheduledForCachedDay(habit, day)).map(day => {
       const entry = entries.find(item => Number(item.stamp) === Number(day.replaceAll("-", "")));
       const value = Number(entry?.value ?? 0);
@@ -2330,10 +2413,10 @@ export default class TickTickBridgePlugin extends Plugin {
         ? dashboard ? this.cachedHabitsWithHistory(day, historyDays) : this.cachedHabitsForDay(day)
         : dashboard ? await client.habitsWithHistory(day, historyDays) : await client.habitsForDay(day);
       const webCheckins = this.hasCache() ? null : await this.webHabitCheckins(habits.map((habit: { id: string }) => habit.id), day, historyDays);
-      if (webCheckins) habits = habits.map((habit: { id: string; goal?: number; checkin?: unknown; history?: Array<{ date: string; value?: number; completed?: boolean }> }) => {
+      if (webCheckins) habits = habits.map((habit: Partial<TickTickHabit> & { id: string; history?: Array<{ date: string; value?: number; completed?: boolean }> }) => {
         const entries = (webCheckins.get(habit.id) ?? []) as Array<{ stamp: number; value: number; goal: number; status: number }>;
         const checkin = entries.find((entry: { stamp: number }) => entry.stamp === Number(day.replaceAll("-", ""))) ?? habit.checkin;
-        const goal = Math.max(1, Number(habit.goal ?? 1));
+        const goal = resolveHabitGoal(habit);
         const history = habit.history?.map(entry => {
           const recorded = entries.find((item: { stamp: number }) => item.stamp === Number(entry.date.replaceAll("-", "")));
           if (!recorded) return entry;
@@ -2416,7 +2499,7 @@ export default class TickTickBridgePlugin extends Plugin {
           historyTotal: habit.history?.length ?? 0,
           showHistoryDots,
           onCheckIn: async (h, d) => {
-            const goal = Math.max(1, Number(h.checkin?.goal ?? h.goal ?? h.target ?? 1));
+            const goal = resolveHabitGoal(h);
             const currentValue = Number(h.checkin?.value ?? 0);
             const completed = h.checkin?.status === 2 || currentValue >= goal;
             const step = Math.max(1, Number(h.step ?? 1));

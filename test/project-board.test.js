@@ -38,6 +38,27 @@ test("sidebar follows the requested TickTick list and folder order", () => {
   assert.deepEqual(tree.flatMap(group => group.projects.map(project => project.name)), ["اقدام", "شخصی", "برنامه ریزی", "مدیریت مالی", "فروشگاه", "توسن تکو", "شاید یه روزی", "آرشیو"]);
 });
 
+test("sidebarTree places inbox list at top of default group and counts open inbox tasks", () => {
+  const projects = [
+    { id: "p1", name: "اقدام" },
+    { id: "inbox", name: "صندوق ورودی", isInbox: true },
+    { id: "p2", name: "شخصی" },
+  ];
+  const tasks = [
+    { id: "t1", projectId: "p1", status: 0 },
+    { id: "t2", isInbox: true, status: 0 },
+    { id: "t3", projectId: "inbox", status: 0 },
+    { id: "t4", projectId: "", status: 0 },
+    { id: "t5", isInbox: true, status: 2 },
+  ];
+  const tree = sidebarTree(projects, tasks);
+  const defaultGroup = tree.find(g => g.name === "");
+  assert.equal(defaultGroup.projects[0].name, "صندوق ورودی");
+  assert.equal(defaultGroup.projects[0].openCount, 3);
+  assert.equal(defaultGroup.projects[1].name, "اقدام");
+  assert.equal(defaultGroup.projects[2].name, "شخصی");
+});
+
 test("board honors remote columns, missing column IDs, and completed visibility", () => {
   const data = normalizeProjectData({ project: { id: "p" }, columns: [{ id: "c", name: "انجام" }], tasks: [{ id: "1", columnId: "c", priority: 3, status: 0 }, { id: "2", columnId: "c", status: 2 }] });
   assert.equal(boardColumns(data)[0].count, 1); assert.equal(boardColumns(data, true)[0].groups.at(-1).name, "Completed");

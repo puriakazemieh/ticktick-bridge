@@ -395,7 +395,7 @@ export class TickTickBridgeSettings extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("فضای مدیریت‌شدهٔ پشتیبان")
-      .setDesc(`پشتیبان‌ها به مدت ۱۰ روز تقویمی در مسیر /.ticktick/ نگهداری می‌شوند. آخرین گزارش: ${this.plugin.managedStorageReport()}`)
+      .setDesc(`پشتیبان‌ها به مدت ۱۰ روز تقویمی و حداکثر به تعداد تعیین‌شده در مسیر /.ticktick/ نگهداری می‌شوند. آخرین گزارش: ${this.plugin.managedStorageReport()}`)
       .addButton(button => button
         .setButtonText("مشاهده آخرین گزارش")
         .onClick(async () => {
@@ -405,6 +405,32 @@ export class TickTickBridgeSettings extends PluginSettingTab {
           } finally {
             button.setDisabled(false);
           }
+        }));
+
+    new Setting(containerEl)
+      .setName("حداکثر اسنپ‌شات‌های قبلی کش (maxCacheSnapshots)")
+      .setDesc("تعداد حداکثر نسخه‌های پشتیبان قبلی full-cache.json.previous-* در پوشهٔ .ticktick/cache/ (پیش‌فرض: ۵).")
+      .addText(input => input
+        .setPlaceholder("5")
+        .setValue(String(this.plugin.settings.maxCacheSnapshots ?? 5))
+        .onChange(async value => {
+          const parsed = Number.parseInt(value.trim(), 10);
+          if (Number.isNaN(parsed)) return;
+          this.plugin.settings.maxCacheSnapshots = Math.max(0, Math.min(50, parsed));
+          await this.plugin.saveSettings();
+        }));
+
+    new Setting(containerEl)
+      .setName("حداکثر تعداد فایل‌های پشتیبان (maxBackupCount)")
+      .setDesc("سقف تعداد فایل‌های نگهداری‌شده در پوشهٔ .ticktick/backups/ در کنار سیاست ۱۰ روزه (پیش‌فرض: ۱۰۰).")
+      .addText(input => input
+        .setPlaceholder("100")
+        .setValue(String(this.plugin.settings.maxBackupCount ?? 100))
+        .onChange(async value => {
+          const parsed = Number.parseInt(value.trim(), 10);
+          if (Number.isNaN(parsed)) return;
+          this.plugin.settings.maxBackupCount = Math.max(10, Math.min(2000, parsed));
+          await this.plugin.saveSettings();
         }));
 
     new Setting(containerEl)

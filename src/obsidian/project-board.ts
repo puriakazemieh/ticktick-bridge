@@ -17,7 +17,7 @@ import { bulkSelectionStore } from "./selection-store";
 import { BulkActionBar } from "./bulk-action-bar";
 import { matchesTaskFilter } from "../core/task-filter.js";
 import { formatTaskEstimate } from "../core/task-hierarchy.js";
-import { cleanTaskTitle } from "./helpers";
+import { cleanTaskTitle, resolveHabitGoal } from "./helpers";
 import { renderTaskCard } from "./components/task-card-element";
 import type { TickTickTask, TickTickProject, TickTickHabit, CachedHabitCheckin, ProjectBoardData, HabitHistoryEntry, SavedView, TaskFilterState, TaskDraft } from "./types";
 
@@ -154,7 +154,7 @@ export class ProjectBoard {
       this.cachedProjects = projects;
       // The board opens focused on a real list.  "همهٔ لیست‌ها" was a
       // confusing synthetic board and is intentionally no longer shown.
-      if (!this.selected || this.selected === "ticktick:view:all") this.selected = String(projects[0]?.id ?? INBOX_BOARD_VIEW_ID);
+      if (!this.selected || this.selected === "ticktick:view:all" || this.selected === INBOX_BOARD_VIEW_ID) this.selected = String(projects[0]?.id ?? "inbox");
 
       // ── 1. Sidebar Rail ──
       if (!this.sidebarCollapsed) {
@@ -377,7 +377,7 @@ export class ProjectBoard {
       payload.priority = 5;
     } else if (this.selected === RECURRING_BOARD_VIEW_ID) {
       payload.repeatFlag = "RRULE:FREQ=DAILY";
-    } else if (this.selected === INBOX_BOARD_VIEW_ID) {
+    } else if (this.selected === INBOX_BOARD_VIEW_ID || this.selected === "inbox") {
       payload.projectId = "inbox";
     } else if (String(this.selected).startsWith(SAVED_BOARD_VIEW_PREFIX)) {
       const viewId = String(this.selected).slice(SAVED_BOARD_VIEW_PREFIX.length);
@@ -771,17 +771,17 @@ export class ProjectBoard {
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: this.host.timeZone }).format(new Date());
 
     for (const habit of habits) {
-      const goal = Math.max(1, Number(habit.goal ?? habit.target ?? 1));
+      const goal = resolveHabitGoal(habit);
       const entry = (this.host.habitHistory(String(habit.id), today, today)[0] ?? {});
       const value = Number(entry.value ?? 0);
       const completed = entry.completed || value >= goal;
       const habitWithCheckin: TickTickHabit = {
         ...habit,
         checkin: {
+          ...habit.checkin,
           value,
           goal,
           status: completed ? 2 : 0,
-          ...habit.checkin
         }
       };
       renderUnifiedHabitCard(cards, {
@@ -923,6 +923,7 @@ export class ProjectBoard {
 
     if (!isSmartCollapsed) {
       for (const view of virtual.smartViews) {
+        if (view.key === "inbox") continue;
         const row = railBody.createDiv({
           cls: `ticktick-project-row ${this.selected === view.id ? "is-selected" : ""}`,
           attr: { role: "button", tabindex: "0", "aria-label": `${view.name}، ${view.count} تسک` }
@@ -1134,85 +1135,85 @@ export class ProjectBoard {
       if (this.collapsed.has(key)) continue;
 
       for (const project of group.projects) {
+        const isInbox = Boolean(project.isInbox || String(project.id).toLowerCase() === "inbox" || project.name === "Inbox" || project.name === "صندوق ورودی" || project.name === "ورودی");
         const row = railBody.createDiv({
           cls: `ticktick-project-row ${this.selected === String(project.id) ? "is-selected" : ""}`,
           attr: { role: "button", tabindex: "0", "aria-label": `${project.name}، ${project.openCount} تسک باز` }
         });
         const lead = row.createDiv({ cls: "ticktick-project-row-lead" });
-        const dot = lead.createSpan({ cls: "ticktick-project-dot" });
-        dot.style.setProperty("--project-color", project.color ?? "var(--interactive-accent)");
+        if (isInbox) {
+          const rowIcon = lead.createSpan({ cls: "ticktick-project-row-icon" });
+          setIcon(rowIcon, "inbox");
+        } else {
+          const dot = lead.createSpan({ cls: "ticktick-project-dot" });
+          dot.style.setProperty("--project-color", project.color ?? "var(--interactive-accent)");
+        }
         lead.createSpan({ cls: "ticktick-project-name", text: project.name });
 
         const trailing = row.createDiv({ cls: "ticktick-project-row-trailing" });
         trailing.createSpan({ cls: "ticktick-project-count", text: String(project.openCount) });
 
-        const menuBtn = trailing.createEl("button", {
-          cls: "ticktick-project-row-menu-btn mod-icon",
-          attr: { type: "button", "aria-label": `عملیات لیست ${project.name}`, title: "عملیات لیست" }
-        });
-        setIcon(menuBtn, "more-horizontal");
-
-        const handleEditProject = async () => {
-          const draft = await new ProjectEditorModal(this.host.app, project).openAndWait();
-          if (!draft) return;
-          try {
-            await this.host.updateProject({ ...project, ...draft });
-            await this.host.refresh();
-            await this.render();
-            new Notice("لیست در TickTick ویرایش شد.");
-          } catch (error) {
-            new Notice(error instanceof Error ? error.message : "ویرایش لیست ناموفق بود.");
-          }
-        };
-
-        const handleDeleteProject = async () => {
-          const isInbox = project.isInbox || project.name === "Inbox" || project.name === "ورودی";
-          if (isInbox) {
-            new Notice("لیست ورودی (Inbox) قابل حذف نیست.");
-            return;
-          }
-          if (!window.confirm(`لیست «${project.name}» و تسک‌های آن در TickTick حذف شود؟`)) return;
-          try {
-            await this.host.deleteProject(String(project.id));
-            if (this.selected === String(project.id)) {
-              this.selected = String(projects[0]?.id ?? INBOX_BOARD_VIEW_ID);
-            }
-            this.savedColumnsScrollLeft = 0;
-            this.savedBodyScrollTop = 0;
-            this.savedColumnScrolls.clear();
-            await this.host.refresh();
-            await this.persistAndRender();
-            new Notice("لیست از TickTick حذف شد.");
-          } catch (error) {
-            new Notice(error instanceof Error ? error.message : "حذف لیست ناموفق بود.");
-          }
-        };
-
-        const openMenu = (event: MouseEvent) => {
-          event.stopPropagation();
-          event.preventDefault();
-          const menu = new Menu();
-
-          menu.addItem(item => {
-            item.setTitle("ویرایش لیست")
-              .setIcon("pencil")
-              .onClick(() => void handleEditProject());
+        if (!isInbox) {
+          const menuBtn = trailing.createEl("button", {
+            cls: "ticktick-project-row-menu-btn mod-icon",
+            attr: { type: "button", "aria-label": `عملیات لیست ${project.name}`, title: "عملیات لیست" }
           });
+          setIcon(menuBtn, "more-horizontal");
 
-          const isInbox = project.isInbox || project.name === "Inbox" || project.name === "ورودی";
-          if (!isInbox) {
+          const handleEditProject = async () => {
+            const draft = await new ProjectEditorModal(this.host.app, project).openAndWait();
+            if (!draft) return;
+            try {
+              await this.host.updateProject({ ...project, ...draft });
+              await this.host.refresh();
+              await this.render();
+              new Notice("لیست در TickTick ویرایش شد.");
+            } catch (error) {
+              new Notice(error instanceof Error ? error.message : "ویرایش لیست ناموفق بود.");
+            }
+          };
+
+          const handleDeleteProject = async () => {
+            if (!window.confirm(`لیست «${project.name}» و تسک‌های آن در TickTick حذف شود؟`)) return;
+            try {
+              await this.host.deleteProject(String(project.id));
+              if (this.selected === String(project.id)) {
+                this.selected = String(projects[0]?.id ?? "inbox");
+              }
+              this.savedColumnsScrollLeft = 0;
+              this.savedBodyScrollTop = 0;
+              this.savedColumnScrolls.clear();
+              await this.host.refresh();
+              await this.persistAndRender();
+              new Notice("لیست از TickTick حذف شد.");
+            } catch (error) {
+              new Notice(error instanceof Error ? error.message : "حذف لیست ناموفق بود.");
+            }
+          };
+
+          const openMenu = (event: MouseEvent) => {
+            event.stopPropagation();
+            event.preventDefault();
+            const menu = new Menu();
+
+            menu.addItem(item => {
+              item.setTitle("ویرایش لیست")
+                .setIcon("pencil")
+                .onClick(() => void handleEditProject());
+            });
+
             menu.addItem(item => {
               item.setTitle("حذف لیست")
                 .setIcon("trash-2")
                 .onClick(() => void handleDeleteProject());
             });
-          }
 
-          menu.showAtMouseEvent(event);
-        };
+            menu.showAtMouseEvent(event);
+          };
 
-        menuBtn.addEventListener("click", openMenu);
-        row.addEventListener("contextmenu", openMenu);
+          menuBtn.addEventListener("click", openMenu);
+          row.addEventListener("contextmenu", openMenu);
+        }
 
         row.addEventListener("click", () => {
           this.selected = String(project.id);

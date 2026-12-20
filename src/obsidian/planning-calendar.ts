@@ -16,7 +16,7 @@ import {
   computeTimeSlotDropMutation,
   computeResizeBlockMutation
 } from "../core/timeblocking.js";
-import { cleanTaskTitle } from "./helpers";
+import { cleanTaskTitle, resolveHabitGoal } from "./helpers";
 import type { TickTickTask, TickTickHabit, CachedHabitCheckin, HabitHistoryEntry, SavedView, TaskFilterState } from "./types";
 
 export type HabitDetailsHost = {
@@ -282,7 +282,7 @@ export class HabitDetailsModal extends Modal {
   private render() {
     this.contentEl.empty();
     this.titleEl.setText(String(this.habit.name ?? "عادت"));
-    const goal = Math.max(1, Number(this.habit.goal ?? this.habit.target ?? 1));
+    const goal = resolveHabitGoal(this.habit);
     const selected = this.selectedEntry(); const value = Number(selected.value ?? 0);
     const shell = this.contentEl.createDiv({ cls: "ticktick-habit-detail-shell" });
     const summary = shell.createDiv({ cls: "ticktick-habit-detail-summary" });
@@ -1427,6 +1427,17 @@ export class PlanningCalendar {
     const isSameView = this.lastRenderedMode === this.mode && this.lastRenderedDay === this.day;
     if (!isSameView) {
       scrollToStart(grid);
+      if (days.length > 1 && days.includes(today)) {
+        requestAnimationFrame(() => {
+          if (grid.scrollWidth > grid.clientWidth) {
+            grid.querySelector<HTMLElement>(".ticktick-planner-day-header.is-today")?.scrollIntoView({
+              behavior: "auto",
+              inline: "center",
+              block: "nearest"
+            });
+          }
+        });
+      }
     } else if (this.savedGridScrollLeft !== 0) {
       grid.scrollLeft = this.savedGridScrollLeft;
     }
@@ -1773,7 +1784,7 @@ for (const habit of habits) {
         day,
         variant: "planner",
         onCheckIn: async (h, d) => {
-          const goal = Math.max(1, Number(h.checkin?.goal ?? h.goal ?? h.target ?? 1));
+          const goal = resolveHabitGoal(h);
           const current = Number(h.checkin?.value ?? 0);
           const complete = Number(h.checkin?.status ?? 0) === 2 || current >= goal;
           await this.host.checkInHabit(h, d);

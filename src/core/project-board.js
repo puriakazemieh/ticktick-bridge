@@ -13,15 +13,24 @@ export function normalizeProjectData(document = {}, fallbackProject = {}) {
 export function sidebarTree(projects, tasks = []) {
   const groups = new Map();
   for (const [index, project] of (projects ?? []).entries()) {
-    const group = String(project.groupName ?? project.folderName ?? "");
+    const isInbox = Boolean(project.isInbox || String(project.id ?? "").toLowerCase() === "inbox" || project.name === "صندوق ورودی" || project.name === "ورودی");
+    const group = isInbox ? "" : String(project.groupName ?? project.folderName ?? "");
     if (!groups.has(group)) groups.set(group, []);
-    groups.get(group).push({ ...project, sidebarIndex: index, openCount: tasks.filter(task => String(task.projectId) === String(project.id) && Number(task.status ?? 0) === 0).length });
+    const openCount = isInbox
+      ? tasks.filter(task => (Boolean(task.isInbox) || String(task.projectId ?? "").toLowerCase() === "inbox" || !task.projectId) && Number(task.status ?? 0) === 0).length
+      : tasks.filter(task => String(task.projectId) === String(project.id) && Number(task.status ?? 0) === 0).length;
+
+    groups.get(group).push({ ...project, sidebarIndex: index, openCount });
   }
   const key = (value) => String(value ?? "").replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/[\s‌]+/g, "").trim();
   const groupRank = (name) => ({ "": 0, "کار": 10, "لیستها": 20 }[key(name)] ?? 50);
-  const projectRank = (name) => ({ "اقدام": 0, "شخصی": 1, "برنامهریزی": 10, "مدیریتمالی": 11, "فروشگاه": 12, "توسنتکو": 13, "شایدیهروزی": 20, "آرشیو": 21 }[key(name)] ?? 100);
+  const projectRank = (name) => ({ "صندوقورودی": -10, "ورودی": -10, "inbox": -10, "اقدام": 0, "شخصی": 1, "برنامهریزی": 10, "مدیریتمالی": 11, "فروشگاه": 12, "توسنتکو": 13, "شایدیهروزی": 20, "آرشیو": 21 }[key(name)] ?? 100);
   const remoteOrder = (project) => Number(project.sortOrder ?? project.order ?? Number.NaN);
   const compareProjects = (left, right) => {
+    const leftIsInbox = Boolean(left.isInbox || String(left.id ?? "").toLowerCase() === "inbox" || left.name === "صندوق ورودی" || left.name === "ورودی");
+    const rightIsInbox = Boolean(right.isInbox || String(right.id ?? "").toLowerCase() === "inbox" || right.name === "صندوق ورودی" || right.name === "ورودی");
+    if (leftIsInbox && !rightIsInbox) return -1;
+    if (!leftIsInbox && rightIsInbox) return 1;
     const rank = projectRank(left.name) - projectRank(right.name);
     if (rank) return rank;
     const leftOrder = remoteOrder(left); const rightOrder = remoteOrder(right);
