@@ -6071,13 +6071,15 @@ button.ticktick-habit-progress::before {
   .ticktick-dashboard-date strong {
     min-width: 0;
   }
-  .ticktick-dashboard-cards {
-    grid-template-columns: 1fr;
-  }
-  .daily-habit-cards,
+  .ticktick-dashboard-cards,
+  .daily-habit-list .daily-habit-cards,
   .ticktick-habit-board-cards {
     grid-template-columns: 1fr;
   }
+}
+.is-mobile .daily-habit-list .daily-habit-cards,
+.is-phone .daily-habit-list .daily-habit-cards {
+  grid-template-columns: 1fr;
 }
 @media (prefers-reduced-motion: reduce) {
   .ticktick-habit-card,
