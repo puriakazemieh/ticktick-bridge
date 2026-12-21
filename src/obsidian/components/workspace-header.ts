@@ -342,7 +342,7 @@ export class WorkspaceHeader {
       if (rootRect.top >= 34) {
         viewRoot.addClass("tb-has-view-header");
         viewRoot.removeClass("tb-needs-safe-top");
-        this.container.style.setProperty("--tb-safe-top-fallback", "0px");
+        this.container.setCssProps({ "--tb-safe-top-fallback": "0px" });
         return;
       }
 
@@ -354,7 +354,7 @@ export class WorkspaceHeader {
       );
       const drawerPad = drawer ? parseFloat(window.getComputedStyle(drawer).paddingTop || "0") : 0;
       const fallbackPx = Math.max(44, Math.round(drawerPad));
-      this.container.style.setProperty("--tb-safe-top-fallback", `${fallbackPx}px`);
+      this.container.setCssProps({ "--tb-safe-top-fallback": `${fallbackPx}px` });
     };
 
     // Apply initial mobile class immediately before first paint, then refine after layout

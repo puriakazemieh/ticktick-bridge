@@ -12383,7 +12383,7 @@ var WorkspaceHeader = class {
       if (rootRect.top >= 34) {
         viewRoot.addClass("tb-has-view-header");
         viewRoot.removeClass("tb-needs-safe-top");
-        this.container.style.setProperty("--tb-safe-top-fallback", "0px");
+        this.container.setCssProps({ "--tb-safe-top-fallback": "0px" });
         return;
       }
       viewRoot.removeClass("tb-has-view-header");
@@ -12393,7 +12393,7 @@ var WorkspaceHeader = class {
       );
       const drawerPad = drawer ? parseFloat(window.getComputedStyle(drawer).paddingTop || "0") : 0;
       const fallbackPx = Math.max(44, Math.round(drawerPad));
-      this.container.style.setProperty("--tb-safe-top-fallback", `${fallbackPx}px`);
+      this.container.setCssProps({ "--tb-safe-top-fallback": `${fallbackPx}px` });
     };
     if (import_obsidian24.Platform.isMobile || document.body.classList.contains("is-mobile") || document.body.classList.contains("is-phone")) {
       viewRoot.addClass("tb-needs-safe-top");
