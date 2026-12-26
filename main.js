@@ -11499,6 +11499,8 @@ var DEFAULT_SETTINGS = {
   plannerShowHabits: false,
   ticktickNotesFolder: "TickTick Notes",
   experimentalChecklistReadOnly: true,
+  experimentalNoteWriteback: false,
+  syncFocusToWeb: false,
   boardLastProjectId: "",
   boardCollapsedGroups: [],
   boardSidebarCollapsed: false,
@@ -11522,6 +11524,16 @@ var DEFAULT_SETTINGS = {
   },
   taskTemplates: [],
   focusHistory: [],
+  focusQueue: [],
+  pomodoroSettings: {
+    focusMinutes: 25,
+    shortBreakMinutes: 5,
+    longBreakMinutes: 15,
+    sessionsBeforeLongBreak: 4,
+    autoStartBreak: false,
+    ambientSound: "off",
+    ambientVolume: 0.25
+  },
   countdowns: [],
   stickyNotes: []
 };
@@ -12418,6 +12430,12 @@ var WorkspaceHeader = class {
       e.preventDefault();
       this.options.plugin.openQuickCaptureModal();
     });
+    const focusBtn = actions.createEl("button", {
+      cls: "tb-btn-icon ticktick-workspace-tool-btn",
+      attr: { type: "button", "aria-label": "\u062A\u0627\u06CC\u0645\u0631 \u062A\u0645\u0631\u06A9\u0632 \u0648 \u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648", title: "\u062A\u0627\u06CC\u0645\u0631 \u062A\u0645\u0631\u06A9\u0632 \u0648 \u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648 (Focus Suite)" }
+    });
+    (0, import_obsidian24.setIcon)(focusBtn.createSpan({ cls: "ticktick-btn-icon" }), "timer");
+    focusBtn.addEventListener("click", () => this.options.plugin.openPomodoroModal());
     const templatesBtn = actions.createEl("button", {
       cls: "tb-btn-icon ticktick-workspace-tool-btn",
       attr: { type: "button", "aria-label": "\u0642\u0627\u0644\u0628\u200C\u0647\u0627\u06CC \u062A\u0633\u06A9", title: "\u0642\u0627\u0644\u0628\u200C\u0647\u0627\u06CC \u062A\u0633\u06A9 (Task Templates)" }
@@ -14830,13 +14848,94 @@ ${cleanEntry}
 // src/obsidian/pomodoro-timer.ts
 init_date();
 init_calendar_range();
+var AmbientSoundEngine = class {
+  ctx = null;
+  source = null;
+  gain = null;
+  current = "off";
+  play(kind, volume = 0.25) {
+    this.stop();
+    if (kind === "off") return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = this.ctx ?? new AudioCtx();
+      if (this.ctx.state === "suspended") void this.ctx.resume();
+      const sampleRate = this.ctx.sampleRate;
+      const length = sampleRate * 2;
+      const buffer = this.ctx.createBuffer(1, length, sampleRate);
+      const data = buffer.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        if (kind === "white") {
+          data[i] = white * 0.45;
+        } else if (kind === "brown") {
+          data[i] = (lastOut + 0.02 * white) / 1.02;
+          lastOut = data[i];
+          data[i] *= 2.4;
+        } else {
+          data[i] = (lastOut + 0.08 * white) / 1.08;
+          lastOut = data[i];
+          data[i] *= 1.3;
+        }
+      }
+      const source = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      const gain = this.ctx.createGain();
+      gain.gain.value = Math.max(0, Math.min(1, volume)) * 0.4;
+      if (kind === "rain") {
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.value = 1100;
+        source.connect(filter);
+        filter.connect(gain);
+      } else {
+        source.connect(gain);
+      }
+      gain.connect(this.ctx.destination);
+      source.start();
+      this.source = source;
+      this.gain = gain;
+      this.current = kind;
+    } catch {
+    }
+  }
+  setVolume(volume) {
+    if (this.gain) {
+      this.gain.gain.value = Math.max(0, Math.min(1, volume)) * 0.4;
+    }
+  }
+  getCurrent() {
+    return this.current;
+  }
+  stop() {
+    try {
+      this.source?.stop();
+      this.source?.disconnect();
+    } catch {
+    }
+    this.source = null;
+    this.gain = null;
+    this.current = "off";
+  }
+};
 var PomodoroTimerService = class {
   constructor(host) {
     this.host = host;
+    const initialSettings = host.getPomodoroSettings?.();
+    const base = createPomodoroState(initialSettings ?? {});
+    this.state = {
+      ...base,
+      timerKind: "pomodoro",
+      elapsedSeconds: 0
+    };
   }
-  state = createPomodoroState();
+  state;
   timerId = null;
   listeners = /* @__PURE__ */ new Set();
+  ambient = new AmbientSoundEngine();
   getState() {
     return this.state;
   }
@@ -14854,35 +14953,130 @@ var PomodoroTimerService = class {
     }
     this.host.onStateChanged?.(this.state);
   }
+  setTimerKind(kind) {
+    if (this.state.timerKind === kind) return;
+    this.state.timerKind = kind;
+    this.state.isRunning = false;
+    this.state.elapsedSeconds = 0;
+    this.state.mode = POMODORO_MODES.IDLE;
+    this.state.totalSeconds = this.state.settings.focusMinutes * 60;
+    this.state.remainingSeconds = this.state.totalSeconds;
+    this.notify();
+  }
+  setAmbient(kind, volume) {
+    const nextVol = volume ?? this.state.settings.ambientVolume ?? 0.25;
+    this.state.settings = { ...this.state.settings, ambientSound: kind, ambientVolume: nextVol };
+    this.ambient.play(kind, nextVol);
+    void this.host.savePomodoroSettings?.(this.state.settings);
+    this.notify();
+  }
+  setAmbientVolume(volume) {
+    this.state.settings = { ...this.state.settings, ambientVolume: volume };
+    this.ambient.setVolume(volume);
+    void this.host.savePomodoroSettings?.(this.state.settings);
+  }
   start(task = null) {
-    this.state = startFocusSession(this.state, task);
+    if (this.state.timerKind === "stopwatch") {
+      this.state.activeTask = task ?? this.state.activeTask;
+      this.state.mode = POMODORO_MODES.FOCUS;
+      this.state.isRunning = true;
+      this.ensureTicker();
+      this.notify();
+      return;
+    }
+    this.state = {
+      ...startFocusSession(this.state, task ?? this.state.activeTask),
+      timerKind: "pomodoro",
+      elapsedSeconds: 0
+    };
     this.ensureTicker();
     this.notify();
   }
   pause() {
-    this.state = pausePomodoro(this.state);
+    this.state = {
+      ...pausePomodoro(this.state),
+      timerKind: this.state.timerKind,
+      elapsedSeconds: this.state.elapsedSeconds
+    };
     this.notify();
   }
   resume() {
-    this.state = resumePomodoro(this.state);
+    this.state = {
+      ...resumePomodoro(this.state),
+      timerKind: this.state.timerKind,
+      elapsedSeconds: this.state.elapsedSeconds
+    };
     this.ensureTicker();
     this.notify();
   }
   reset() {
-    this.state = resetPomodoro(this.state);
+    this.state = {
+      ...resetPomodoro(this.state),
+      timerKind: this.state.timerKind,
+      elapsedSeconds: 0
+    };
     this.notify();
   }
   skip() {
-    this.state = skipPomodoro(this.state);
+    if (this.state.timerKind === "stopwatch") {
+      void this.finishStopwatchSession();
+      return;
+    }
+    this.state = {
+      ...skipPomodoro(this.state),
+      timerKind: "pomodoro",
+      elapsedSeconds: 0
+    };
     this.ensureTicker();
     this.notify();
   }
-  setPreset(focusMinutes, breakMinutes) {
-    this.state = createPomodoroState({
+  async finishStopwatchSession() {
+    const minutes = Math.max(1, Math.round(this.state.elapsedSeconds / 60));
+    if (this.state.elapsedSeconds < 30) {
+      new import_obsidian35.Notice("\u062D\u062F\u0627\u0642\u0644 \u06F3\u06F0 \u062B\u0627\u0646\u06CC\u0647 \u062A\u0645\u0631\u06A9\u0632 \u0628\u0631\u0627\u06CC \u062B\u0628\u062A \u062C\u0644\u0633\u0647 \u0646\u06CC\u0627\u0632 \u0627\u0633\u062A.");
+      return;
+    }
+    const session = {
+      task: this.state.activeTask,
+      durationMinutes: minutes,
+      completedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      mode: "stopwatch"
+    };
+    this.state.isRunning = false;
+    this.state.mode = POMODORO_MODES.IDLE;
+    this.state.elapsedSeconds = 0;
+    this.notify();
+    await this.handleFocusCompleted(session);
+  }
+  setPreset(focusMinutes, shortBreakMinutes, longBreakMinutes) {
+    const nextSettings = {
       ...this.state.settings,
       focusMinutes,
-      shortBreakMinutes: breakMinutes
-    });
+      shortBreakMinutes,
+      longBreakMinutes: longBreakMinutes ?? this.state.settings.longBreakMinutes ?? 15
+    };
+    const base = createPomodoroState(nextSettings);
+    this.state = {
+      ...base,
+      activeTask: this.state.activeTask,
+      completedPomodoros: this.state.completedPomodoros,
+      timerKind: "pomodoro",
+      elapsedSeconds: 0
+    };
+    void this.host.savePomodoroSettings?.(nextSettings);
+    this.notify();
+  }
+  updateSettings(patch) {
+    const nextSettings = {
+      ...this.state.settings,
+      ...patch
+    };
+    this.state.settings = nextSettings;
+    if (!this.state.isRunning && this.state.mode === POMODORO_MODES.IDLE && this.state.timerKind === "pomodoro") {
+      this.state.totalSeconds = nextSettings.focusMinutes * 60;
+      this.state.remainingSeconds = this.state.totalSeconds;
+    }
+    void this.host.savePomodoroSettings?.(nextSettings);
     this.notify();
   }
   setTask(task) {
@@ -14893,11 +15087,20 @@ var PomodoroTimerService = class {
     if (this.timerId !== null) return;
     this.timerId = window.setInterval(() => {
       if (!this.state.isRunning) return;
+      if (this.state.timerKind === "stopwatch") {
+        this.state.elapsedSeconds += 1;
+        this.notify();
+        return;
+      }
       const { state, event, session } = tickPomodoro(this.state, 1);
-      this.state = state;
+      this.state = {
+        ...state,
+        timerKind: "pomodoro",
+        elapsedSeconds: 0
+      };
       this.notify();
       if (event === "focusCompleted" && session) {
-        this.handleFocusCompleted(session);
+        void this.handleFocusCompleted({ ...session, mode: "pomodoro" });
       } else if (event === "breakCompleted") {
         new import_obsidian35.Notice("\u0632\u0645\u0627\u0646 \u0627\u0633\u062A\u0631\u0627\u062D\u062A \u0628\u0647 \u067E\u0627\u06CC\u0627\u0646 \u0631\u0633\u06CC\u062F! \u0622\u0645\u0627\u062F\u0647 \u062C\u0644\u0633\u0647 \u062A\u0645\u0631\u06A9\u0632 \u0628\u0639\u062F\u06CC\u061F \u{1F345}");
         this.playChime();
@@ -14906,7 +15109,7 @@ var PomodoroTimerService = class {
   }
   async handleFocusCompleted(session) {
     this.playChime();
-    new import_obsidian35.Notice(`\u062C\u0644\u0633\u0647 \u062A\u0645\u0631\u06A9\u0632 ${session.durationMinutes} \u062F\u0642\u06CC\u0642\u0647\u200C\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F! \u{1F44F} \u0648\u0642\u062A \u0627\u0633\u062A\u0631\u0627\u062D\u062A \u0627\u0633\u062A.`);
+    new import_obsidian35.Notice(`\u062C\u0644\u0633\u0647 \u062A\u0645\u0631\u06A9\u0632 ${session.durationMinutes} \u062F\u0642\u06CC\u0642\u0647\u200C\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F! \u{1F44F}`);
     if (session.task?.id) {
       const curCount = Number(session.task.pomodoroCount ?? 0);
       try {
@@ -14924,15 +15127,15 @@ var PomodoroTimerService = class {
           taskId: session.task?.id ? String(session.task.id) : void 0,
           taskTitle: session.task?.title ? String(session.task.title) : void 0,
           durationMinutes: Number(session.durationMinutes ?? 25),
-          completedAt: String(session.completedAt ?? (/* @__PURE__ */ new Date()).toISOString())
+          completedAt: String(session.completedAt ?? (/* @__PURE__ */ new Date()).toISOString()),
+          mode: session.mode === "stopwatch" ? "stopwatch" : "pomodoro"
         });
       } catch {
       }
     }
     try {
       await this.host.logPomodoroToDailyNote(session);
-    } catch (err) {
-      new import_obsidian35.Notice("\u062B\u0628\u062A \u062C\u0644\u0633\u0647 \u062A\u0645\u0631\u06A9\u0632 \u062F\u0631 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0631\u0648\u0632\u0627\u0646\u0647 \u0628\u0627 \u062E\u0637\u0627 \u0645\u0648\u0627\u062C\u0647 \u0634\u062F.");
+    } catch {
     }
   }
   playChime() {
@@ -14955,6 +15158,7 @@ var PomodoroTimerService = class {
     }
   }
   destroy() {
+    this.ambient.stop();
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
@@ -14969,8 +15173,10 @@ var PomodoroModal = class extends import_obsidian35.Modal {
     this.host = host;
   }
   unsubscribe = null;
+  activeTab = "timer";
+  queueSearch = "";
   onOpen() {
-    this.modalEl.addClass("ticktick-pomodoro-modal");
+    this.modalEl.addClass("ticktick-pomodoro-modal", "ticktick-focus-suite-modal");
     this.render();
     this.unsubscribe = this.service.subscribe(() => {
       this.updateView();
@@ -14984,42 +15190,82 @@ var PomodoroModal = class extends import_obsidian35.Modal {
   render() {
     this.contentEl.empty();
     const root = this.contentEl.createDiv({ cls: "ticktick-pomodoro-container" });
+    const nav = root.createDiv({ cls: "ticktick-focus-tabs" });
+    for (const [id, label] of [
+      ["timer", "\u062A\u0627\u06CC\u0645\u0631"],
+      ["queue", "\u0635\u0641 \u062A\u0633\u06A9\u200C\u0647\u0627"],
+      ["stats", "\u0622\u0645\u0627\u0631 \u0648 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647"],
+      ["settings", "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0648 \u0635\u062F\u0627"]
+    ]) {
+      const btn = nav.createEl("button", {
+        cls: `ticktick-focus-tab-btn ${this.activeTab === id ? "is-active" : ""}`,
+        text: label,
+        attr: { type: "button" }
+      });
+      btn.addEventListener("click", () => {
+        this.activeTab = id;
+        this.render();
+      });
+    }
+    if (this.activeTab === "timer") this.renderTimerTab(root);
+    else if (this.activeTab === "queue") this.renderQueueTab(root);
+    else if (this.activeTab === "stats") this.renderStatsTab(root);
+    else this.renderSettingsTab(root);
+    this.updateView();
+  }
+  renderTimerTab(root) {
+    const st = this.service.getState();
+    const kindRow = root.createDiv({ cls: "ticktick-focus-kind-row" });
+    for (const [kind, label] of [["pomodoro", "\u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648"], ["stopwatch", "\u06A9\u0631\u0648\u0646\u0648\u0645\u062A\u0631"]]) {
+      const btn = kindRow.createEl("button", {
+        cls: `ticktick-pomodoro-preset-btn ${st.timerKind === kind ? "is-active" : ""}`,
+        text: label,
+        attr: { type: "button" }
+      });
+      btn.addEventListener("click", () => {
+        this.service.setTimerKind(kind);
+        this.render();
+      });
+    }
     root.createDiv({ cls: "ticktick-pomodoro-badge" });
     root.createDiv({ cls: "ticktick-pomodoro-sessions" });
     root.createDiv({ cls: "ticktick-pomodoro-timer-display" });
     const progWrap = root.createDiv({ cls: "ticktick-pomodoro-progress-wrap" });
     progWrap.createDiv({ cls: "ticktick-pomodoro-progress-bar" });
-    const taskCard = root.createDiv({ cls: "ticktick-pomodoro-task-card" });
-    taskCard.createDiv({ cls: "ticktick-pomodoro-task-label", text: "\u062A\u0633\u06A9 \u062F\u0631 \u062D\u0627\u0644 \u062A\u0645\u0631\u06A9\u0632:" });
-    const select = taskCard.createEl("select", { cls: "ticktick-pomodoro-select" });
+    const taskWrap = root.createDiv({ cls: "ticktick-pomodoro-task-card" });
     const openTasks = this.host.tasks().filter((t) => Number(t.status ?? 0) === 0);
-    const defaultOpt = select.createEl("option", { text: "\u062A\u0645\u0631\u06A9\u0632 \u0639\u0645\u0648\u0645\u06CC (\u0628\u062F\u0648\u0646 \u062A\u0633\u06A9 \u0645\u0634\u062E\u0635)", value: "" });
-    for (const t of openTasks) {
-      const opt = select.createEl("option", { text: cleanTaskTitle(t.title), value: String(t.id) });
-      if (String(t.id) === String(this.service.getState().activeTask?.id)) {
-        opt.selected = true;
-      }
+    const select = taskWrap.createEl("select", { cls: "ticktick-matrix-project-select ticktick-input-full-width" });
+    select.createEl("option", { value: "", text: "\u0628\u062F\u0648\u0646 \u062A\u0633\u06A9 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC (\u062A\u0645\u0631\u06A9\u0632 \u0622\u0632\u0627\u062F)" });
+    for (const t of openTasks.slice(0, 150)) {
+      const opt = select.createEl("option", { value: String(t.id), text: cleanTaskTitle(t.title || "\u0628\u062F\u0648\u0646 \u0639\u0646\u0648\u0627\u0646") });
+      if (st.activeTask && String(st.activeTask.id) === String(t.id)) opt.selected = true;
     }
     select.addEventListener("change", () => {
-      const chosen = openTasks.find((t) => String(t.id) === select.value) ?? null;
-      this.service.setTask(chosen);
+      const found = openTasks.find((t) => String(t.id) === select.value) ?? null;
+      this.service.setTask(found);
+      this.render();
     });
+    if (st.activeTask && this.host.completeTask) {
+      const doneBtn = taskWrap.createEl("button", { cls: "ticktick-pomodoro-btn-subtle", text: "\u2713 \u062A\u06A9\u0645\u06CC\u0644 \u062A\u0633\u06A9" });
+      doneBtn.addEventListener("click", async () => {
+        if (!st.activeTask) return;
+        await this.host.completeTask?.(st.activeTask);
+        new import_obsidian35.Notice(`\u062A\u0633\u06A9 \xAB${cleanTaskTitle(st.activeTask.title || "")}\xBB \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F.`);
+        this.service.setTask(null);
+        this.render();
+      });
+    }
     const controls = root.createDiv({ cls: "ticktick-pomodoro-controls" });
-    const resetBtn = controls.createEl("button", {
-      cls: "ticktick-pomodoro-btn-subtle",
-      text: "\u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC"
-    });
+    const resetBtn = controls.createEl("button", { cls: "ticktick-pomodoro-btn-subtle", text: "\u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC" });
     resetBtn.addEventListener("click", () => this.service.reset());
-    const mainBtn = controls.createEl("button", {
-      cls: "ticktick-pomodoro-btn-main"
-    });
+    const mainBtn = controls.createEl("button", { cls: "ticktick-pomodoro-btn-main" });
     mainBtn.addEventListener("click", () => {
-      const st = this.service.getState();
-      if (!st.isRunning) {
-        if (st.remainingSeconds < st.totalSeconds && st.mode !== POMODORO_MODES.IDLE) {
+      const cur = this.service.getState();
+      if (!cur.isRunning) {
+        if (cur.timerKind === "pomodoro" && cur.remainingSeconds < cur.totalSeconds && cur.mode !== POMODORO_MODES.IDLE) {
           this.service.resume();
         } else {
-          this.service.start(st.activeTask);
+          this.service.start(cur.activeTask);
         }
       } else {
         this.service.pause();
@@ -15027,105 +15273,229 @@ var PomodoroModal = class extends import_obsidian35.Modal {
     });
     const skipBtn = controls.createEl("button", {
       cls: "ticktick-pomodoro-btn-subtle",
-      text: "\u0631\u062F \u06A9\u0631\u062F\u0646"
+      text: st.timerKind === "stopwatch" ? "\u062B\u0628\u062A \u062C\u0644\u0633\u0647" : "\u0631\u062F \u06A9\u0631\u062F\u0646"
     });
     skipBtn.addEventListener("click", () => this.service.skip());
-    const presets = root.createDiv({ cls: "ticktick-pomodoro-presets" });
-    const p25 = presets.createEl("button", { cls: "ticktick-pomodoro-preset-btn", text: "\u06F2\u06F5 / \u06F5 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F" });
-    p25.addEventListener("click", () => this.service.setPreset(25, 5));
-    const p50 = presets.createEl("button", { cls: "ticktick-pomodoro-preset-btn", text: "\u06F5\u06F0 / \u06F1\u06F0 \u062A\u0645\u0631\u06A9\u0632 \u0639\u0645\u06CC\u0642" });
-    p50.addEventListener("click", () => this.service.setPreset(50, 10));
-    if (this.host.getFocusHistory) {
-      const history = this.host.getFocusHistory();
-      const todayKey = todayInZone(this.host.timeZone);
-      const weekAgoMs = Date.now() - 7 * 864e5;
-      let todaySessions = 0;
-      let todayMinutes = 0;
-      let weekSessions = 0;
-      let weekMinutes = 0;
-      for (const rec of history) {
-        const dKey = toDateKey(rec.completedAt, this.host.timeZone);
-        const ms = Date.parse(rec.completedAt);
-        const mins = Number(rec.durationMinutes ?? 0);
-        if (dKey === todayKey) {
-          todaySessions++;
-          todayMinutes += mins;
-        }
-        if (Number.isFinite(ms) && ms >= weekAgoMs) {
-          weekSessions++;
-          weekMinutes += mins;
-        }
+    if (st.timerKind === "pomodoro") {
+      const presets = root.createDiv({ cls: "ticktick-pomodoro-presets" });
+      for (const [f, b, l, label] of [
+        [15, 3, 10, "\u06F1\u06F5 / \u06F3 \u0633\u0631\u06CC\u0639"],
+        [25, 5, 15, "\u06F2\u06F5 / \u06F5 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F"],
+        [50, 10, 20, "\u06F5\u06F0 / \u06F1\u06F0 \u0639\u0645\u06CC\u0642"],
+        [90, 20, 30, "\u06F9\u06F0 / \u06F2\u06F0 \u0627\u0644\u062A\u0631\u0627\u062F\u06CC\u0627\u0646"]
+      ]) {
+        const btn = presets.createEl("button", { cls: "ticktick-pomodoro-preset-btn", text: label });
+        btn.addEventListener("click", () => this.service.setPreset(f, b, l));
       }
-      const stats = root.createDiv({ cls: "ticktick-pomodoro-stats-bar" });
-      stats.createSpan({ text: `\u0627\u0645\u0631\u0648\u0632: ${todaySessions} \u062C\u0644\u0633\u0647 (${todayMinutes} \u062F\u0642\u06CC\u0642\u0647)` });
-      stats.createSpan({ text: `\xB7` });
-      stats.createSpan({ text: `\u06F7 \u0631\u0648\u0632 \u0627\u062E\u06CC\u0631: ${weekSessions} \u062C\u0644\u0633\u0647 (${weekMinutes} \u062F\u0642\u06CC\u0642\u0647)` });
-      const dayKeys = Array.from({ length: 7 }, (_, i) => shiftCalendarDay(todayKey, i - 6));
-      const minutesByDay = /* @__PURE__ */ new Map();
-      for (const rec of history) {
-        const key = toDateKey(rec.completedAt, this.host.timeZone);
-        if (key) minutesByDay.set(key, (minutesByDay.get(key) ?? 0) + Number(rec.durationMinutes ?? 0));
-      }
-      const maxMin = Math.max(25, ...dayKeys.map((k) => minutesByDay.get(k) ?? 0));
-      const chart = root.createDiv({ cls: "ticktick-focus-chart" });
-      for (const k of dayKeys) {
-        const mins = minutesByDay.get(k) ?? 0;
-        const barCol = chart.createDiv({ cls: "ticktick-focus-bar-col", attr: { title: `${k}: ${mins} \u062F\u0642\u06CC\u0642\u0647` } });
-        const bar = barCol.createDiv({ cls: `ticktick-focus-bar ${mins > 0 ? "is-active" : ""}` });
-        bar.setCssStyles({ height: `${Math.max(4, Math.round(mins / maxMin * 100))}%` });
-        barCol.createSpan({ cls: "ticktick-focus-bar-label", text: k.slice(8, 10) });
-      }
-      if (this.host.fetchWebFocusStats) {
-        const webRow = root.createDiv({ cls: "ticktick-focus-web-row" });
-        const webBtn = webRow.createEl("button", { cls: "ticktick-pomodoro-btn-subtle", text: "\u062F\u0631\u06CC\u0627\u0641\u062A \u0622\u0645\u0627\u0631 \u0648\u0628 TickTick" });
-        const webStatus = webRow.createSpan({ cls: "ticktick-focus-web-status" });
-        webBtn.addEventListener("click", async () => {
-          webBtn.disabled = true;
-          try {
-            const res = await this.host.fetchWebFocusStats?.();
-            if (!res) {
-              webStatus.setText("\u0646\u0634\u0633\u062A \u0648\u0628 \u0645\u062A\u0635\u0644 \u0646\u06CC\u0633\u062A.");
-              return;
-            }
-            const todayDur = Number(res?.todayPomoDuration ?? res?.today?.pomoDuration ?? 0);
-            const totalDur = Number(res?.totalPomoDuration ?? res?.total?.pomoDuration ?? 0);
-            webStatus.setText(totalDur > 0 || todayDur > 0 ? `\u0648\u0628 \u2014 \u0627\u0645\u0631\u0648\u0632: ${todayDur} \u062F\u0642 | \u06A9\u0644: ${totalDur} \u062F\u0642` : "\u062F\u0627\u062F\u0647\u0654 \u0622\u0645\u0627\u0631 \u0648\u0628 \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F.");
-          } finally {
-            webBtn.disabled = false;
-          }
+    }
+  }
+  renderQueueTab(root) {
+    const queueIds = new Set(this.host.getFocusQueue ? this.host.getFocusQueue() : []);
+    const allOpen = this.host.tasks().filter((t) => Number(t.status ?? 0) === 0);
+    const taskMap = new Map(allOpen.map((t) => [String(t.id), t]));
+    const search = root.createEl("input", {
+      type: "search",
+      cls: "ticktick-title-input",
+      placeholder: "\u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u0648 \u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0633\u06A9 \u0628\u0647 \u0635\u0641 \u062A\u0645\u0631\u06A9\u0632...",
+      value: this.queueSearch
+    });
+    search.dir = "rtl";
+    search.addEventListener("input", () => {
+      this.queueSearch = search.value;
+      this.render();
+    });
+    const listWrap = root.createDiv({ cls: "ticktick-focus-queue-list" });
+    if (queueIds.size > 0) {
+      listWrap.createDiv({ cls: "ticktick-field-label", text: `\u062F\u0631 \u0635\u0641 \u062A\u0645\u0631\u06A9\u0632 (${queueIds.size})` });
+      for (const id of queueIds) {
+        const task = taskMap.get(id);
+        if (!task) continue;
+        const row = listWrap.createDiv({ cls: "ticktick-template-card" });
+        row.createDiv({ cls: "ticktick-template-name", text: cleanTaskTitle(task.title || "\u0628\u062F\u0648\u0646 \u0639\u0646\u0648\u0627\u0646") });
+        const btns = row.createDiv({ cls: "ticktick-template-actions" });
+        const focusBtn = btns.createEl("button", { cls: "mod-cta", text: "\u062A\u0645\u0631\u06A9\u0632" });
+        focusBtn.addEventListener("click", () => {
+          this.service.setTask(task);
+          this.service.start(task);
+          this.activeTab = "timer";
+          this.render();
+        });
+        const rmBtn = btns.createEl("button", { cls: "tb-btn-icon", attr: { "aria-label": "\u062D\u0630\u0641 \u0627\u0632 \u0635\u0641" } });
+        (0, import_obsidian35.setIcon)(rmBtn, "x");
+        rmBtn.addEventListener("click", async () => {
+          queueIds.delete(id);
+          await this.host.saveFocusQueue?.([...queueIds]);
+          this.render();
         });
       }
     }
-    this.updateView();
+    const q = this.queueSearch.trim().toLowerCase();
+    const candidates = allOpen.filter((t) => !queueIds.has(String(t.id)) && (!q || String(t.title ?? "").toLowerCase().includes(q))).slice(0, 20);
+    if (candidates.length > 0) {
+      listWrap.createDiv({ cls: "ticktick-field-label", text: "\u0627\u0641\u0632\u0648\u062F\u0646 \u0627\u0632 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0628\u0627\u0632" });
+      for (const task of candidates) {
+        const row = listWrap.createDiv({ cls: "ticktick-template-card" });
+        row.createDiv({ cls: "ticktick-template-name", text: cleanTaskTitle(task.title || "\u0628\u062F\u0648\u0646 \u0639\u0646\u0648\u0627\u0646") });
+        const addBtn = row.createEl("button", { cls: "ticktick-pomodoro-btn-subtle", text: "+ \u0635\u0641" });
+        addBtn.addEventListener("click", async () => {
+          queueIds.add(String(task.id));
+          await this.host.saveFocusQueue?.([...queueIds]);
+          this.render();
+        });
+      }
+    }
+  }
+  renderStatsTab(root) {
+    const history = this.host.getFocusHistory ? this.host.getFocusHistory() : [];
+    const todayKey = todayInZone(this.host.timeZone);
+    const weekAgoMs = Date.now() - 7 * 864e5;
+    let todaySessions = 0;
+    let todayMinutes = 0;
+    let weekSessions = 0;
+    let weekMinutes = 0;
+    for (const rec of history) {
+      const dKey = toDateKey(rec.completedAt, this.host.timeZone);
+      const ms = Date.parse(rec.completedAt);
+      const mins = Number(rec.durationMinutes ?? 0);
+      if (dKey === todayKey) {
+        todaySessions++;
+        todayMinutes += mins;
+      }
+      if (Number.isFinite(ms) && ms >= weekAgoMs) {
+        weekSessions++;
+        weekMinutes += mins;
+      }
+    }
+    const stats = root.createDiv({ cls: "ticktick-pomodoro-stats-bar" });
+    stats.createSpan({ text: `\u0627\u0645\u0631\u0648\u0632: ${todaySessions} \u062C\u0644\u0633\u0647 (${todayMinutes} \u062F\u0642\u06CC\u0642\u0647)` });
+    stats.createSpan({ text: `\xB7` });
+    stats.createSpan({ text: `\u06F7 \u0631\u0648\u0632 \u0627\u062E\u06CC\u0631: ${weekSessions} \u062C\u0644\u0633\u0647 (${weekMinutes} \u062F\u0642\u06CC\u0642\u0647)` });
+    const dayKeys = Array.from({ length: 7 }, (_, i) => shiftCalendarDay(todayKey, i - 6));
+    const minutesByDay = /* @__PURE__ */ new Map();
+    for (const rec of history) {
+      const key = toDateKey(rec.completedAt, this.host.timeZone);
+      if (key) minutesByDay.set(key, (minutesByDay.get(key) ?? 0) + Number(rec.durationMinutes ?? 0));
+    }
+    const maxMin = Math.max(25, ...dayKeys.map((k) => minutesByDay.get(k) ?? 0));
+    const chart = root.createDiv({ cls: "ticktick-focus-chart" });
+    for (const k of dayKeys) {
+      const mins = minutesByDay.get(k) ?? 0;
+      const barCol = chart.createDiv({ cls: "ticktick-focus-bar-col", attr: { title: `${k}: ${mins} \u062F\u0642\u06CC\u0642\u0647` } });
+      const bar = barCol.createDiv({ cls: `ticktick-focus-bar ${mins > 0 ? "is-active" : ""}` });
+      bar.setCssStyles({ height: `${Math.max(4, Math.round(mins / maxMin * 100))}%` });
+      barCol.createSpan({ cls: "ticktick-focus-bar-label", text: k.slice(8, 10) });
+    }
+    if (this.host.fetchWebFocusStats) {
+      const webRow = root.createDiv({ cls: "ticktick-focus-web-row" });
+      const webBtn = webRow.createEl("button", { cls: "ticktick-pomodoro-btn-subtle", text: "\u062F\u0631\u06CC\u0627\u0641\u062A \u0622\u0645\u0627\u0631 \u0648\u0628 TickTick" });
+      const webStatus = webRow.createSpan({ cls: "ticktick-focus-web-status" });
+      webBtn.addEventListener("click", async () => {
+        webBtn.disabled = true;
+        try {
+          const res = await this.host.fetchWebFocusStats?.();
+          if (!res) {
+            webStatus.setText("\u0646\u0634\u0633\u062A \u0648\u0628 \u0645\u062A\u0635\u0644 \u0646\u06CC\u0633\u062A.");
+            return;
+          }
+          const todayDur = Number(res?.todayPomoDuration ?? res?.today?.pomoDuration ?? 0);
+          const totalDur = Number(res?.totalPomoDuration ?? res?.total?.pomoDuration ?? 0);
+          webStatus.setText(totalDur > 0 || todayDur > 0 ? `\u0648\u0628 \u2014 \u0627\u0645\u0631\u0648\u0632: ${todayDur} \u062F\u0642 | \u06A9\u0644: ${totalDur} \u062F\u0642` : "\u062F\u0627\u062F\u0647\u0654 \u0622\u0645\u0627\u0631 \u0648\u0628 \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F.");
+        } finally {
+          webBtn.disabled = false;
+        }
+      });
+    }
+    const listWrap = root.createDiv({ cls: "ticktick-focus-queue-list" });
+    listWrap.createDiv({ cls: "ticktick-field-label", text: "\u0622\u062E\u0631\u06CC\u0646 \u062C\u0644\u0633\u0627\u062A \u062A\u0645\u0631\u06A9\u0632" });
+    if (history.length === 0) {
+      listWrap.createDiv({ cls: "ticktick-matrix-empty", text: "\u0647\u0646\u0648\u0632 \u062C\u0644\u0633\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A." });
+    } else {
+      for (const rec of history.slice(0, 15)) {
+        const row = listWrap.createDiv({ cls: "ticktick-template-card" });
+        const info = row.createDiv({ cls: "ticktick-template-info" });
+        info.createDiv({ cls: "ticktick-template-name", text: rec.taskTitle ? cleanTaskTitle(rec.taskTitle) : "\u062A\u0645\u0631\u06A9\u0632 \u0622\u0632\u0627\u062F" });
+        info.createDiv({
+          cls: "ticktick-template-meta",
+          text: `${rec.durationMinutes} \u062F\u0642\u06CC\u0642\u0647 \xB7 ${rec.mode === "stopwatch" ? "\u06A9\u0631\u0648\u0646\u0648\u0645\u062A\u0631" : "\u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648"} \xB7 ${rec.syncedToWeb ? "\u2713 TickTick" : "\u0644\u0648\u06A9\u0627\u0644 (\u0633\u06CC\u0646\u06A9 \u0628\u06CC\u0646 \u062F\u0633\u062A\u06AF\u0627\u0647\u200C\u0647\u0627)"}`
+        });
+      }
+    }
+  }
+  renderSettingsTab(root) {
+    const cur = this.service.getState().settings;
+    const form = root.createDiv({ cls: "ticktick-quadrant-config-form" });
+    const numField = (label, value, min, max, onChange) => {
+      const row = form.createDiv({ cls: "ticktick-focus-setting-row" });
+      row.createSpan({ text: label });
+      const input = row.createEl("input", { type: "number", value: String(value), attr: { min: String(min), max: String(max) } });
+      input.addEventListener("change", () => {
+        const parsed = Math.max(min, Math.min(max, Number.parseInt(input.value, 10) || value));
+        input.value = String(parsed);
+        onChange(parsed);
+      });
+    };
+    numField("\u0645\u062F\u062A \u062A\u0645\u0631\u06A9\u0632 (\u062F\u0642\u06CC\u0642\u0647)", cur.focusMinutes, 5, 120, (v) => this.service.updateSettings({ focusMinutes: v }));
+    numField("\u0627\u0633\u062A\u0631\u0627\u062D\u062A \u06A9\u0648\u062A\u0627\u0647 (\u062F\u0642\u06CC\u0642\u0647)", cur.shortBreakMinutes, 1, 30, (v) => this.service.updateSettings({ shortBreakMinutes: v }));
+    numField("\u0627\u0633\u062A\u0631\u0627\u062D\u062A \u0637\u0648\u0644\u0627\u0646\u06CC (\u062F\u0642\u06CC\u0642\u0647)", cur.longBreakMinutes, 5, 60, (v) => this.service.updateSettings({ longBreakMinutes: v }));
+    numField("\u062F\u0648\u0631\u0647 \u062A\u0627 \u0627\u0633\u062A\u0631\u0627\u062D\u062A \u0637\u0648\u0644\u0627\u0646\u06CC", cur.sessionsBeforeLongBreak, 2, 8, (v) => this.service.updateSettings({ sessionsBeforeLongBreak: v }));
+    form.createDiv({ cls: "ticktick-field-label", text: "\u0635\u062F\u0627\u06CC \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 (\u0622\u0641\u0644\u0627\u06CC\u0646)" });
+    const soundRow = form.createDiv({ cls: "ticktick-pomodoro-presets" });
+    for (const [id, label] of [
+      ["off", "\u062E\u0627\u0645\u0648\u0634"],
+      ["rain", "\u{1F327}\uFE0F \u0628\u0627\u0631\u0627\u0646"],
+      ["brown", "\u{1F30A} \u0646\u0648\u06CC\u0632 \u0642\u0647\u0648\u0647\u200C\u0627\u06CC"],
+      ["white", "\u{1F4A8} \u0646\u0648\u06CC\u0632 \u0633\u0641\u06CC\u062F"]
+    ]) {
+      const btn = soundRow.createEl("button", {
+        cls: `ticktick-pomodoro-preset-btn ${(cur.ambientSound ?? "off") === id ? "is-active" : ""}`,
+        text: label
+      });
+      btn.addEventListener("click", () => {
+        this.service.setAmbient(id);
+        this.render();
+      });
+    }
+    const volRow = form.createDiv({ cls: "ticktick-focus-setting-row" });
+    volRow.createSpan({ text: "\u0628\u0644\u0646\u062F\u06CC \u0635\u062F\u0627" });
+    const vol = volRow.createEl("input", {
+      type: "range",
+      attr: { min: "0", max: "1", step: "0.05", value: String(cur.ambientVolume ?? 0.25) }
+    });
+    vol.addEventListener("input", () => this.service.setAmbientVolume(Number(vol.value)));
   }
   updateView() {
+    if (this.activeTab !== "timer") return;
     const st = this.service.getState();
     const badge = this.contentEl.querySelector(".ticktick-pomodoro-badge");
     if (badge) {
       badge.className = `ticktick-pomodoro-badge is-${st.mode} ${st.isRunning ? "is-running" : ""}`;
-      switch (st.mode) {
-        case POMODORO_MODES.FOCUS:
-          badge.setText(`\u062A\u0645\u0631\u06A9\u0632 \u0639\u0645\u06CC\u0642 (\u062F\u0648\u0631\u0647 ${st.completedPomodoros + 1})`);
-          break;
-        case POMODORO_MODES.SHORT_BREAK:
-          badge.setText("\u0627\u0633\u062A\u0631\u0627\u062D\u062A \u06A9\u0648\u062A\u0627\u0647");
-          break;
-        case POMODORO_MODES.LONG_BREAK:
-          badge.setText("\u0627\u0633\u062A\u0631\u0627\u062D\u062A \u0637\u0648\u0644\u0627\u0646\u06CC");
-          break;
-        default:
-          badge.setText("\u0622\u0645\u0627\u062F\u0647 \u0634\u0631\u0648\u0639");
-          break;
+      if (st.timerKind === "stopwatch") {
+        badge.setText(st.isRunning ? "\u06A9\u0631\u0648\u0646\u0648\u0645\u062A\u0631 \u0641\u0639\u0627\u0644" : "\u06A9\u0631\u0648\u0646\u0648\u0645\u062A\u0631 \u0622\u0645\u0627\u062F\u0647");
+      } else {
+        switch (st.mode) {
+          case POMODORO_MODES.FOCUS:
+            badge.setText(`\u062A\u0645\u0631\u06A9\u0632 \u0639\u0645\u06CC\u0642 (\u062F\u0648\u0631\u0647 ${st.completedPomodoros + 1})`);
+            break;
+          case POMODORO_MODES.SHORT_BREAK:
+            badge.setText("\u0627\u0633\u062A\u0631\u0627\u062D\u062A \u06A9\u0648\u062A\u0627\u0647");
+            break;
+          case POMODORO_MODES.LONG_BREAK:
+            badge.setText("\u0627\u0633\u062A\u0631\u0627\u062D\u062A \u0637\u0648\u0644\u0627\u0646\u06CC");
+            break;
+          default:
+            badge.setText("\u0622\u0645\u0627\u062F\u0647 \u0634\u0631\u0648\u0639");
+            break;
+        }
       }
     }
     const sessionsEl = this.contentEl.querySelector(".ticktick-pomodoro-sessions");
     if (sessionsEl) {
       sessionsEl.empty();
-      const cyclePos = st.completedPomodoros % 4;
-      for (let i = 0; i < 4; i++) {
+      const targetCycle = st.settings.sessionsBeforeLongBreak || 4;
+      const cyclePos = st.completedPomodoros % targetCycle;
+      for (let i = 0; i < targetCycle; i++) {
         sessionsEl.createSpan({
-          cls: `ticktick-pomodoro-session-dot ${i < cyclePos || st.completedPomodoros > 0 && cyclePos === 0 ? "is-filled" : ""}`,
-          attr: { title: `\u062F\u0648\u0631\u0647 ${i + 1} \u0627\u0632 \u06F4` }
+          cls: `ticktick-pomodoro-session-dot ${i < cyclePos || st.completedPomodoros > 0 && cyclePos === 0 ? "is-filled" : ""}`
         });
       }
       if (st.completedPomodoros > 0) {
@@ -15134,24 +15504,27 @@ var PomodoroModal = class extends import_obsidian35.Modal {
     }
     const timerDisplay = this.contentEl.querySelector(".ticktick-pomodoro-timer-display");
     if (timerDisplay) {
-      const mins = Math.floor(st.remainingSeconds / 60);
-      const secs = st.remainingSeconds % 60;
+      const displaySec = st.timerKind === "stopwatch" ? st.elapsedSeconds : st.remainingSeconds;
+      const mins = Math.floor(displaySec / 60);
+      const secs = displaySec % 60;
       timerDisplay.setText(`${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`);
     }
     const progBar = this.contentEl.querySelector(".ticktick-pomodoro-progress-bar");
-    if (progBar && st.totalSeconds > 0) {
-      const pct = Math.max(0, Math.min(100, (st.totalSeconds - st.remainingSeconds) / st.totalSeconds * 100));
-      progBar.style.width = `${pct}%`;
+    if (progBar) {
+      if (st.timerKind === "stopwatch") {
+        const pct = st.elapsedSeconds % 3600 / 3600 * 100;
+        progBar.setCssStyles({ width: `${pct}%` });
+      } else if (st.totalSeconds > 0) {
+        const pct = Math.max(0, Math.min(100, (st.totalSeconds - st.remainingSeconds) / st.totalSeconds * 100));
+        progBar.setCssStyles({ width: `${pct}%` });
+      }
     }
     const mainBtn = this.contentEl.querySelector(".ticktick-pomodoro-btn-main");
     if (mainBtn) {
-      if (st.isRunning) {
-        mainBtn.setText("\u23F8 \u062A\u0648\u0642\u0641 \u0645\u0648\u0642\u062A");
-      } else if (st.remainingSeconds < st.totalSeconds && st.mode !== POMODORO_MODES.IDLE) {
-        mainBtn.setText("\u25B6 \u0627\u062F\u0627\u0645\u0647");
-      } else {
-        mainBtn.setText("\u25B6 \u0634\u0631\u0648\u0639 \u062A\u0645\u0631\u06A9\u0632");
-      }
+      if (st.isRunning) mainBtn.setText("\u23F8 \u062A\u0648\u0642\u0641 \u0645\u0648\u0642\u062A");
+      else if (st.timerKind === "pomodoro" && st.remainingSeconds < st.totalSeconds && st.mode !== POMODORO_MODES.IDLE) mainBtn.setText("\u25B6 \u0627\u062F\u0627\u0645\u0647");
+      else if (st.timerKind === "stopwatch" && st.elapsedSeconds > 0) mainBtn.setText("\u25B6 \u0627\u062F\u0627\u0645\u0647");
+      else mainBtn.setText("\u25B6 \u0634\u0631\u0648\u0639 \u062A\u0645\u0631\u06A9\u0632");
     }
   }
 };
@@ -17358,7 +17731,18 @@ var TickTickBridgeSettings = class extends import_obsidian49.PluginSettingTab {
       this.plugin.settings.experimentalHierarchyWrites = value;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian49.Setting(containerEl).setName("\u0642\u0641\u0644 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A\u200C\u0647\u0627").setDesc("\u0628\u0631\u0627\u06CC \u062D\u0641\u0638 \u06CC\u06A9\u067E\u0627\u0631\u0686\u06AF\u06CC \u0622\u06CC\u062A\u0645\u200C\u0647\u0627\u06CC \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A \u0628\u0627 \u0633\u0631\u0648\u0631.").addToggle((toggle) => toggle.setValue(this.plugin.settings.experimentalChecklistReadOnly).setDisabled(true));
+    new import_obsidian49.Setting(containerEl).setName("\u0642\u0641\u0644 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A\u200C\u0647\u0627 (\u0641\u0642\u0637\u200C\u062E\u0648\u0627\u0646\u062F\u0646\u06CC)").setDesc("\u0627\u06AF\u0631 \u062E\u0627\u0645\u0648\u0634 \u0634\u0648\u062F\u060C \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0622\u06CC\u062A\u0645\u200C\u0647\u0627\u06CC \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 TickTick \u0645\u062C\u0627\u0632 \u062E\u0648\u0627\u0647\u062F \u0628\u0648\u062F (\u062A\u062C\u0631\u0628\u06CC).").addToggle((toggle) => toggle.setValue(this.plugin.settings.experimentalChecklistReadOnly).onChange(async (value) => {
+      this.plugin.settings.experimentalChecklistReadOnly = value;
+      await this.plugin.saveSettings();
+    }));
+    new import_obsidian49.Setting(containerEl).setName("\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0628\u0631\u06AF\u0634\u062A\u06CC Note\u0647\u0627 \u0628\u0647 TickTick").setDesc("\u0622\u0632\u0645\u0627\u06CC\u0634\u06CC: \u0627\u062C\u0627\u0632\u0647\u0654 \u0627\u0631\u0633\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0645\u062D\u062A\u0648\u0627\u06CC Note\u0647\u0627 \u0627\u0632 Obsidian \u0628\u0647 \u0633\u0631\u0648\u0631 TickTick.").addToggle((toggle) => toggle.setValue(Boolean(this.plugin.settings.experimentalNoteWriteback)).onChange(async (value) => {
+      this.plugin.settings.experimentalNoteWriteback = value;
+      await this.plugin.saveSettings();
+    }));
+    new import_obsidian49.Setting(containerEl).setName("\u0627\u0631\u0633\u0627\u0644 \u062C\u0644\u0633\u0627\u062A \u062A\u0645\u0631\u06A9\u0632 \u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648 \u0628\u0647 \u0648\u0628 TickTick").setDesc("\u063A\u06CC\u0631\u0631\u0633\u0645\u06CC (API \u0648\u0628 v2): \u062F\u0631 \u0635\u0648\u0631\u062A \u0627\u062A\u0635\u0627\u0644 \u0646\u0634\u0633\u062A \u0648\u0628\u060C \u067E\u0633 \u0627\u0632 \u0627\u062A\u0645\u0627\u0645 \u0647\u0631 \u062C\u0644\u0633\u0647\u0654 \u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648\u060C \u0631\u06A9\u0648\u0631\u062F \u0622\u0646 \u0628\u0647 \u0633\u0631\u0648\u0631 TickTick \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.").addToggle((toggle) => toggle.setValue(Boolean(this.plugin.settings.syncFocusToWeb)).onChange(async (value) => {
+      this.plugin.settings.syncFocusToWeb = value;
+      await this.plugin.saveSettings();
+    }));
   }
 };
 
@@ -17541,13 +17925,39 @@ var TickTickBridgePlugin = class extends import_obsidian50.Plugin {
       dailyNoteFolder: this.settings.dailyNoteFolder,
       tasks: () => this.cache.tasks,
       updateTask: async (mutation) => this.updateTask(mutation),
+      completeTask: async (task) => this.completeTask(task),
       logPomodoroToDailyNote: async (session) => this.logPomodoroToDailyNote(session),
       onSessionRecorded: async (record) => {
+        let syncedToWeb = false;
+        if (this.settings.syncFocusToWeb) {
+          const res = await this.webPushFocusRecord(record);
+          syncedToWeb = Boolean(res);
+        }
+        const savedRecord = { ...record, syncedToWeb };
         const current = Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [];
-        this.settings.focusHistory = [record, ...current].slice(0, 500);
+        this.settings.focusHistory = [savedRecord, ...current].slice(0, 500);
         await this.saveSettings();
+        return syncedToWeb;
       },
       getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
+      getFocusQueue: () => Array.isArray(this.settings.focusQueue) ? this.settings.focusQueue : [],
+      saveFocusQueue: async (ids) => {
+        this.settings.focusQueue = ids;
+        await this.saveSettings();
+      },
+      getPomodoroSettings: () => this.settings.pomodoroSettings ?? {
+        focusMinutes: 25,
+        shortBreakMinutes: 5,
+        longBreakMinutes: 15,
+        sessionsBeforeLongBreak: 4,
+        ambientSound: "off",
+        ambientVolume: 0.25
+      },
+      savePomodoroSettings: async (next) => {
+        this.settings.pomodoroSettings = next;
+        await this.saveSettings();
+      },
+      fetchWebFocusStats: () => this.webFocusStats(),
       onStateChanged: (st) => this.updatePomodoroStatusBar(st)
     });
     this.reminderService = new ReminderService(this);
@@ -18420,6 +18830,7 @@ var TickTickBridgePlugin = class extends import_obsidian50.Plugin {
       habitCheckins: checkins,
       tagsMeta: this.cache.tagsMeta,
       projectGroups: this.cache.projectGroups,
+      remoteFilters: this.cache.remoteFilters,
       pending: this.cache.pending,
       conflicts: this.cache.conflicts,
       rateLimitedUntil: 0
@@ -19354,6 +19765,14 @@ var TickTickBridgePlugin = class extends import_obsidian50.Plugin {
         sortOrder: typeof g.sortOrder === "number" ? g.sortOrder : void 0
       }));
     }
+    if (Array.isArray(document2.filters)) {
+      this.cache.remoteFilters = document2.filters.filter((f) => f && f.id && f.name).map((f) => ({
+        id: String(f.id),
+        name: String(f.name),
+        rule: typeof f.rule === "string" ? f.rule : void 0,
+        sortOrder: typeof f.sortOrder === "number" ? f.sortOrder : void 0
+      }));
+    }
     const profiles = Array.isArray(document2.projectProfiles) ? document2.projectProfiles : [];
     const projectNames = new Map(profiles.map((project) => [String(project.id ?? ""), String(project.name ?? "")]));
     if (!Array.isArray(document2.syncTaskBean?.update)) return null;
@@ -19366,6 +19785,71 @@ var TickTickBridgePlugin = class extends import_obsidian50.Plugin {
   /** Reads optional Pomodoro focus distribution statistics from TickTick web API v2. */
   async webFocusStats() {
     return this.webRequest("pomodoro/statistics/dist");
+  }
+  /** Unofficial Web API v2: create a Kanban column in a project. */
+  async webCreateColumn(projectId, name) {
+    const trimmed = name.trim();
+    if (!projectId || !trimmed) return null;
+    return this.webRequest("batch/column", "POST", {
+      add: [{ projectId, name: trimmed, sortOrder: 0 }]
+    });
+  }
+  /** Unofficial Web API v2: rename a Kanban column in a project. */
+  async webRenameColumn(projectId, columnId, name) {
+    const trimmed = name.trim();
+    if (!projectId || !columnId || !trimmed) return null;
+    return this.webRequest("batch/column", "POST", {
+      update: [{ id: columnId, projectId, name: trimmed }]
+    });
+  }
+  /** Unofficial Web API v2: delete a Kanban column. */
+  async webDeleteColumn(projectId, columnId) {
+    if (!projectId || !columnId) return null;
+    return this.webRequest("batch/column", "POST", {
+      delete: [{ id: columnId, projectId }]
+    });
+  }
+  /** Unofficial Web API v2: best-effort push of a completed Pomodoro session. */
+  async webPushFocusRecord(record) {
+    const end = new Date(record.completedAt);
+    if (Number.isNaN(end.getTime())) return null;
+    const durationMs = Math.max(1, Number(record.durationMinutes ?? 25)) * 6e4;
+    const start = new Date(end.getTime() - durationMs);
+    const fmt = (d) => d.toISOString().replace("Z", "+0000");
+    return this.webRequest("batch/pomodoro", "POST", {
+      add: [{
+        id: record.id.replaceAll("-", "").slice(0, 24),
+        startTime: fmt(start),
+        endTime: fmt(end),
+        status: 1,
+        tasks: record.taskId ? [{ taskId: record.taskId, title: record.taskTitle ?? "" }] : []
+      }]
+    });
+  }
+  /** Plan 005 opt-in write helper: update task checklist items when unlocked in Settings. */
+  async updateTaskChecklist(taskId, projectId, items) {
+    if (this.settings.experimentalChecklistReadOnly) {
+      throw new Error("\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0642\u0641\u0644 \u0627\u0633\u062A (experimentalChecklistReadOnly).");
+    }
+    return this.client().updateTask({ id: taskId, projectId, items });
+  }
+  /** Plan 006 opt-in write helper: create a remote TickTick habit from a local habit definition. */
+  async createHabitFromLocal(habit) {
+    return this.client().createHabit({
+      name: habit.name,
+      goal: Math.max(1, Number(habit.goal ?? 1)),
+      unit: habit.unit ?? "",
+      color: habit.color ?? "#6366f1",
+      repeatRule: habit.repeatRule ?? "RRULE:FREQ=WEEKLY;BYDAY=SU,MO,TU,WE,TH,FR,SA",
+      type: Number(habit.goal ?? 1) > 1 ? "Real" : "Boolean"
+    });
+  }
+  /** Plan 007 opt-in write helper: push edited Note content back to TickTick when unlocked in Settings. */
+  async pushNoteUpdateToTickTick(taskId, projectId, content) {
+    if (!this.settings.experimentalNoteWriteback) {
+      throw new Error("\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0628\u0631\u06AF\u0634\u062A\u06CC Note\u0647\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A (experimentalNoteWriteback).");
+    }
+    return this.client().updateTask({ id: taskId, projectId, content });
   }
   async webCompletedTasks(days = 90, limit = 200) {
     try {
@@ -19465,8 +19949,26 @@ var TickTickBridgePlugin = class extends import_obsidian50.Plugin {
       dailyNoteFolder: this.settings.dailyNoteFolder,
       tasks: () => this.cache.tasks,
       updateTask: async (mutation) => this.updateTask(mutation),
+      completeTask: async (task2) => this.completeTask(task2),
       logPomodoroToDailyNote: async (session) => this.logPomodoroToDailyNote(session),
       getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
+      getFocusQueue: () => Array.isArray(this.settings.focusQueue) ? this.settings.focusQueue : [],
+      saveFocusQueue: async (ids) => {
+        this.settings.focusQueue = ids;
+        await this.saveSettings();
+      },
+      getPomodoroSettings: () => this.settings.pomodoroSettings ?? {
+        focusMinutes: 25,
+        shortBreakMinutes: 5,
+        longBreakMinutes: 15,
+        sessionsBeforeLongBreak: 4,
+        ambientSound: "off",
+        ambientVolume: 0.25
+      },
+      savePomodoroSettings: async (next) => {
+        this.settings.pomodoroSettings = next;
+        await this.saveSettings();
+      },
       fetchWebFocusStats: () => this.webFocusStats()
     };
     new PomodoroModal(this.app, this.pomodoroService, host).open();

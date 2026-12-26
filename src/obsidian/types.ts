@@ -37,6 +37,8 @@ export interface BridgeSettings {
   boardSmartViewGrouping?: string;
   savedViews: SavedView[];
   experimentalHierarchyWrites: boolean;
+  experimentalNoteWriteback?: boolean;
+  syncFocusToWeb?: boolean;
   enableDueReminders?: boolean;
   reminderLeadMinutes?: number;
   enableReminderChime?: boolean;
@@ -46,8 +48,20 @@ export interface BridgeSettings {
   enabledWorkspaceTabs?: Partial<Record<"board" | "planner" | "matrix" | "timeline" | "review" | "heatmap", boolean>>;
   taskTemplates?: TaskTemplate[];
   focusHistory?: FocusSessionRecord[];
+  focusQueue?: string[];
+  pomodoroSettings?: PomodoroSettings;
   countdowns?: CountdownItem[];
   stickyNotes?: StickyNoteItem[];
+}
+
+export interface PomodoroSettings {
+  focusMinutes: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  sessionsBeforeLongBreak: number;
+  autoStartBreak?: boolean;
+  ambientSound?: "off" | "white" | "brown" | "rain";
+  ambientVolume?: number;
 }
 
 export interface TickTickTagMeta {
@@ -61,6 +75,13 @@ export interface TickTickTagMeta {
 export interface TickTickProjectGroup {
   id: string;
   name: string;
+  sortOrder?: number;
+}
+
+export interface TickTickRemoteFilter {
+  id: string;
+  name: string;
+  rule?: string;
   sortOrder?: number;
 }
 
@@ -81,6 +102,8 @@ export interface FocusSessionRecord {
   taskTitle?: string;
   durationMinutes: number;
   completedAt: string;
+  mode?: "pomodoro" | "stopwatch";
+  syncedToWeb?: boolean;
 }
 
 export interface CountdownItem {
@@ -136,6 +159,7 @@ export type BridgeCache = {
   habitCheckins: Record<string, CachedHabitCheckin[]>;
   tagsMeta?: TickTickTagMeta[];
   projectGroups?: TickTickProjectGroup[];
+  remoteFilters?: TickTickRemoteFilter[];
   pending: PendingMutation[];
   conflicts: PendingMutation[];
   rateLimitedUntil: number;

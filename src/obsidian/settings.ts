@@ -509,10 +509,33 @@ export class TickTickBridgeSettings extends PluginSettingTab {
         }));
 
     new Setting(containerEl)
-      .setName("قفل ویرایش چک‌لیست‌ها")
-      .setDesc("برای حفظ یکپارچگی آیتم‌های چک‌لیست با سرور.")
+      .setName("قفل ویرایش چک‌لیست‌ها (فقط‌خواندنی)")
+      .setDesc("اگر خاموش شود، ویرایش آیتم‌های چک‌لیست روی سرور TickTick مجاز خواهد بود (تجربی).")
       .addToggle(toggle => toggle
         .setValue(this.plugin.settings.experimentalChecklistReadOnly)
-        .setDisabled(true));
+        .onChange(async value => {
+          this.plugin.settings.experimentalChecklistReadOnly = value;
+          await this.plugin.saveSettings();
+        }));
+
+    new Setting(containerEl)
+      .setName("بازنویسی برگشتی Noteها به TickTick")
+      .setDesc("آزمایشی: اجازهٔ ارسال تغییرات محتوای Noteها از Obsidian به سرور TickTick.")
+      .addToggle(toggle => toggle
+        .setValue(Boolean(this.plugin.settings.experimentalNoteWriteback))
+        .onChange(async value => {
+          this.plugin.settings.experimentalNoteWriteback = value;
+          await this.plugin.saveSettings();
+        }));
+
+    new Setting(containerEl)
+      .setName("ارسال جلسات تمرکز پومودورو به وب TickTick")
+      .setDesc("غیررسمی (API وب v2): در صورت اتصال نشست وب، پس از اتمام هر جلسهٔ پومودورو، رکورد آن به سرور TickTick ارسال می‌شود.")
+      .addToggle(toggle => toggle
+        .setValue(Boolean(this.plugin.settings.syncFocusToWeb))
+        .onChange(async value => {
+          this.plugin.settings.syncFocusToWeb = value;
+          await this.plugin.saveSettings();
+        }));
   }
 }

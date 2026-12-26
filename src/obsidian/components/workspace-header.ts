@@ -79,6 +79,14 @@ export class WorkspaceHeader {
       this.options.plugin.openQuickCaptureModal();
     });
 
+    // Quick Focus / Pomodoro Button
+    const focusBtn = actions.createEl("button", {
+      cls: "tb-btn-icon ticktick-workspace-tool-btn",
+      attr: { type: "button", "aria-label": "تایمر تمرکز و پومودورو", title: "تایمر تمرکز و پومودورو (Focus Suite)" }
+    });
+    setIcon(focusBtn.createSpan({ cls: "ticktick-btn-icon" }), "timer");
+    focusBtn.addEventListener("click", () => this.options.plugin.openPomodoroModal());
+
     // Quick Templates Button
     const templatesBtn = actions.createEl("button", {
       cls: "tb-btn-icon ticktick-workspace-tool-btn",

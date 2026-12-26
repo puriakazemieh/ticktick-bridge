@@ -257,13 +257,39 @@ export default class TickTickBridgePlugin extends Plugin {
       dailyNoteFolder: this.settings.dailyNoteFolder,
       tasks: () => this.cache.tasks,
       updateTask: async (mutation) => this.updateTask(mutation),
+      completeTask: async (task) => this.completeTask(task),
       logPomodoroToDailyNote: async (session) => this.logPomodoroToDailyNote(session),
       onSessionRecorded: async (record) => {
+        let syncedToWeb = false;
+        if (this.settings.syncFocusToWeb) {
+          const res = await this.webPushFocusRecord(record);
+          syncedToWeb = Boolean(res);
+        }
+        const savedRecord = { ...record, syncedToWeb };
         const current = Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [];
-        this.settings.focusHistory = [record, ...current].slice(0, 500);
+        this.settings.focusHistory = [savedRecord, ...current].slice(0, 500);
         await this.saveSettings();
+        return syncedToWeb;
       },
       getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
+      getFocusQueue: () => Array.isArray(this.settings.focusQueue) ? this.settings.focusQueue : [],
+      saveFocusQueue: async (ids) => {
+        this.settings.focusQueue = ids;
+        await this.saveSettings();
+      },
+      getPomodoroSettings: () => this.settings.pomodoroSettings ?? {
+        focusMinutes: 25,
+        shortBreakMinutes: 5,
+        longBreakMinutes: 15,
+        sessionsBeforeLongBreak: 4,
+        ambientSound: "off",
+        ambientVolume: 0.25,
+      },
+      savePomodoroSettings: async (next) => {
+        this.settings.pomodoroSettings = next;
+        await this.saveSettings();
+      },
+      fetchWebFocusStats: () => this.webFocusStats(),
       onStateChanged: (st) => this.updatePomodoroStatusBar(st),
     });
     this.reminderService = new ReminderService(this);
@@ -1162,6 +1188,7 @@ export default class TickTickBridgePlugin extends Plugin {
       habitCheckins: checkins,
       tagsMeta: this.cache.tagsMeta,
       projectGroups: this.cache.projectGroups,
+      remoteFilters: this.cache.remoteFilters,
       pending: this.cache.pending,
       conflicts: this.cache.conflicts,
       rateLimitedUntil: 0,
@@ -2161,6 +2188,16 @@ export default class TickTickBridgePlugin extends Plugin {
           sortOrder: typeof g.sortOrder === "number" ? g.sortOrder : undefined,
         }));
     }
+    if (Array.isArray(document.filters)) {
+      this.cache.remoteFilters = document.filters
+        .filter((f: any) => f && f.id && f.name)
+        .map((f: any) => ({
+          id: String(f.id),
+          name: String(f.name),
+          rule: typeof f.rule === "string" ? f.rule : undefined,
+          sortOrder: typeof f.sortOrder === "number" ? f.sortOrder : undefined,
+        }));
+    }
     const profiles = Array.isArray(document.projectProfiles) ? document.projectProfiles : [];
     const projectNames = new Map(profiles.map((project: { id?: unknown; name?: unknown }) => [String(project.id ?? ""), String(project.name ?? "")]));
     if (!Array.isArray(document.syncTaskBean?.update)) return null;
@@ -2176,6 +2213,78 @@ export default class TickTickBridgePlugin extends Plugin {
   /** Reads optional Pomodoro focus distribution statistics from TickTick web API v2. */
   async webFocusStats(): Promise<any | null> {
     return this.webRequest("pomodoro/statistics/dist");
+  }
+
+  /** Unofficial Web API v2: create a Kanban column in a project. */
+  async webCreateColumn(projectId: string, name: string): Promise<any | null> {
+    const trimmed = name.trim();
+    if (!projectId || !trimmed) return null;
+    return this.webRequest("batch/column", "POST", {
+      add: [{ projectId, name: trimmed, sortOrder: 0 }]
+    });
+  }
+
+  /** Unofficial Web API v2: rename a Kanban column in a project. */
+  async webRenameColumn(projectId: string, columnId: string, name: string): Promise<any | null> {
+    const trimmed = name.trim();
+    if (!projectId || !columnId || !trimmed) return null;
+    return this.webRequest("batch/column", "POST", {
+      update: [{ id: columnId, projectId, name: trimmed }]
+    });
+  }
+
+  /** Unofficial Web API v2: delete a Kanban column. */
+  async webDeleteColumn(projectId: string, columnId: string): Promise<any | null> {
+    if (!projectId || !columnId) return null;
+    return this.webRequest("batch/column", "POST", {
+      delete: [{ id: columnId, projectId }]
+    });
+  }
+
+  /** Unofficial Web API v2: best-effort push of a completed Pomodoro session. */
+  async webPushFocusRecord(record: { id: string; taskId?: string; taskTitle?: string; durationMinutes: number; completedAt: string }): Promise<any | null> {
+    const end = new Date(record.completedAt);
+    if (Number.isNaN(end.getTime())) return null;
+    const durationMs = Math.max(1, Number(record.durationMinutes ?? 25)) * 60000;
+    const start = new Date(end.getTime() - durationMs);
+    const fmt = (d: Date) => d.toISOString().replace("Z", "+0000");
+    return this.webRequest("batch/pomodoro", "POST", {
+      add: [{
+        id: record.id.replaceAll("-", "").slice(0, 24),
+        startTime: fmt(start),
+        endTime: fmt(end),
+        status: 1,
+        tasks: record.taskId ? [{ taskId: record.taskId, title: record.taskTitle ?? "" }] : []
+      }]
+    });
+  }
+
+  /** Plan 005 opt-in write helper: update task checklist items when unlocked in Settings. */
+  async updateTaskChecklist(taskId: string, projectId: string, items: Array<{ id?: string; title: string; status: number }>) {
+    if (this.settings.experimentalChecklistReadOnly) {
+      throw new Error("ویرایش چک‌لیست در تنظیمات قفل است (experimentalChecklistReadOnly).");
+    }
+    return this.client().updateTask({ id: taskId, projectId, items });
+  }
+
+  /** Plan 006 opt-in write helper: create a remote TickTick habit from a local habit definition. */
+  async createHabitFromLocal(habit: { name: string; goal?: number; unit?: string; color?: string; repeatRule?: string }) {
+    return this.client().createHabit({
+      name: habit.name,
+      goal: Math.max(1, Number(habit.goal ?? 1)),
+      unit: habit.unit ?? "",
+      color: habit.color ?? "#6366f1",
+      repeatRule: habit.repeatRule ?? "RRULE:FREQ=WEEKLY;BYDAY=SU,MO,TU,WE,TH,FR,SA",
+      type: Number(habit.goal ?? 1) > 1 ? "Real" : "Boolean",
+    });
+  }
+
+  /** Plan 007 opt-in write helper: push edited Note content back to TickTick when unlocked in Settings. */
+  async pushNoteUpdateToTickTick(taskId: string, projectId: string, content: string) {
+    if (!this.settings.experimentalNoteWriteback) {
+      throw new Error("بازنویسی برگشتی Noteها در تنظیمات غیرفعال است (experimentalNoteWriteback).");
+    }
+    return this.client().updateTask({ id: taskId, projectId, content });
   }
 
   async webCompletedTasks(days = 90, limit = 200): Promise<TickTickTask[] | null> {
@@ -2297,8 +2406,26 @@ export default class TickTickBridgePlugin extends Plugin {
       dailyNoteFolder: this.settings.dailyNoteFolder,
       tasks: () => this.cache.tasks,
       updateTask: async (mutation: Partial<TickTickTask>) => this.updateTask(mutation),
+      completeTask: async (task: TickTickTask) => this.completeTask(task),
       logPomodoroToDailyNote: async (session: any) => this.logPomodoroToDailyNote(session),
       getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
+      getFocusQueue: () => Array.isArray(this.settings.focusQueue) ? this.settings.focusQueue : [],
+      saveFocusQueue: async (ids: string[]) => {
+        this.settings.focusQueue = ids;
+        await this.saveSettings();
+      },
+      getPomodoroSettings: () => this.settings.pomodoroSettings ?? {
+        focusMinutes: 25,
+        shortBreakMinutes: 5,
+        longBreakMinutes: 15,
+        sessionsBeforeLongBreak: 4,
+        ambientSound: "off",
+        ambientVolume: 0.25,
+      },
+      savePomodoroSettings: async (next: any) => {
+        this.settings.pomodoroSettings = next;
+        await this.saveSettings();
+      },
       fetchWebFocusStats: () => this.webFocusStats(),
     };
     new PomodoroModal(this.app, this.pomodoroService, host).open();

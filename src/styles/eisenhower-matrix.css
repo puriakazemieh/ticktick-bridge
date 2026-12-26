@@ -537,6 +537,77 @@
   padding-inline-start: 1.4rem;
 }
 
+.ticktick-focus-suite-modal {
+  width: min(520px, 92vw) !important;
+}
+
+.ticktick-focus-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.ticktick-focus-tab-btn {
+  flex: 1;
+  min-width: 78px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ticktick-focus-tab-btn.is-active {
+  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+  color: var(--interactive-accent);
+  border-color: color-mix(in srgb, var(--interactive-accent) 32%, transparent);
+}
+
+.ticktick-focus-kind-row {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.ticktick-pomodoro-preset-btn.is-active {
+  background: var(--interactive-accent) !important;
+  color: var(--text-on-accent) !important;
+  border-color: var(--interactive-accent) !important;
+}
+
+.ticktick-focus-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.ticktick-focus-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.ticktick-focus-setting-row input[type="number"] {
+  width: 76px;
+  text-align: center;
+}
+
+.ticktick-focus-setting-row input[type="range"] {
+  width: 140px;
+}
+
 /* Task List */
 .ticktick-matrix-task-list {
   flex: 1;
