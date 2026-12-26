@@ -2014,14 +2014,17 @@
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  width: 22px;
-  height: 22px;
-  padding: 0;
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  min-height: 24px !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
   border-radius: var(--tb-radius-sm, 6px);
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
-  color: var(--text-faint);
+  color: var(--text-muted);
   cursor: pointer;
   flex-shrink: 0;
   opacity: 0;
@@ -2037,8 +2040,12 @@
   color: var(--interactive-accent);
 }
 .ticktick-project-row-menu-btn svg {
-  width: 14px;
-  height: 14px;
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px !important;
+  min-height: 15px !important;
+  display: block !important;
+  flex-shrink: 0 !important;
 }
 .ticktick-project-row:hover {
   background: var(--background-modifier-hover) !important;
@@ -2110,17 +2117,20 @@
   margin: 0;
 }
 .ticktick-group-add-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  min-height: 24px !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
   border-radius: var(--tb-radius-sm, 6px);
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
-  color: var(--text-faint);
+  color: var(--text-muted);
   cursor: pointer;
   flex-shrink: 0;
   transition: all var(--tb-motion-fast, 120ms ease);
@@ -2130,8 +2140,12 @@
   color: var(--interactive-accent);
 }
 .ticktick-group-add-btn svg {
-  width: 13px;
-  height: 13px;
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px !important;
+  min-height: 15px !important;
+  display: block !important;
+  flex-shrink: 0 !important;
 }
 .ticktick-project-group {
   display: flex;
@@ -2256,7 +2270,7 @@
   padding: 0 !important;
   margin: 0 !important;
   flex: 1 1 auto;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 .ticktick-project-header-lead {
   display: flex;
@@ -2986,6 +3000,7 @@
 .ticktick-shared-filter-bar {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 0.45rem;
   padding: 0.45rem 0.65rem;
@@ -2994,6 +3009,7 @@
   border-radius: 0.75rem;
   margin-bottom: 0.25rem;
   direction: rtl;
+  text-align: right;
 }
 .ticktick-filter-chips-container {
   display: contents;
@@ -4587,7 +4603,7 @@
   }
   .ticktick-planner-actions {
     width: 100%;
-    justify-content: flex-end;
+    justify-content: flex-start;
   }
 }
 @container ticktick-planner (max-width: 420px) {
@@ -6496,7 +6512,7 @@ button.ticktick-habit-edit-btn svg,
 .daily-task-toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 0.65rem;
   margin-bottom: 0.85rem;
   direction: rtl;
@@ -8788,6 +8804,34 @@ button.ticktick-habit-edit-btn svg,
   border-color: var(--interactive-accent);
   font-weight: 600;
 }
+.ticktick-repeat-custom-panel.is-hidden {
+  display: none !important;
+}
+.ticktick-repeat-custom-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+.ticktick-repeat-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.ticktick-repeat-interval-input {
+  width: 4.25rem;
+  text-align: center;
+  direction: ltr;
+}
+.ticktick-repeat-preview {
+  font-family: var(--font-monospace);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  direction: ltr;
+  text-align: left;
+  opacity: 0.85;
+}
 .ticktick-habit-color-picker {
   display: flex;
   align-items: center;
@@ -10007,10 +10051,12 @@ button.ticktick-habit-edit-btn svg,
 .ticktick-weekly-review-root {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px;
-  height: 100%;
-  overflow-y: auto;
+  gap: 14px;
+  padding: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  overflow: visible;
   box-sizing: border-box;
   font-family: var(--tb-font-persian, var(--font-text));
   color: var(--text-normal);
@@ -10294,32 +10340,41 @@ button.ticktick-habit-edit-btn svg,
 .ticktick-review-tasks-container {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 250px;
+  flex: 0 0 auto;
+  min-height: 0;
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   border-radius: 12px;
-  overflow: hidden;
+  overflow: visible;
 }
 .ticktick-review-tabs-bar {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  flex-shrink: 0 !important;
+  gap: 6px;
+  min-height: 48px;
   padding: 8px 12px;
   background: var(--background-secondary-alt, var(--background-secondary));
   border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: 12px 12px 0 0;
   overflow-x: auto;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
 }
 .ticktick-review-tab-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   height: 32px;
+  min-height: 32px;
   padding: 0 14px;
   border-radius: var(--tb-radius-pill, 9999px);
   background: transparent;
   border: none;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--text-muted);
   cursor: pointer;
   transition: all var(--tb-motion-smooth);
@@ -10347,10 +10402,22 @@ button.ticktick-habit-edit-btn svg,
 .ticktick-review-task-list {
   display: flex;
   flex-direction: column;
-  padding: 8px;
-  gap: 6px;
-  overflow-y: auto;
-  max-height: 480px;
+  padding: 10px;
+  gap: 8px;
+  overflow: visible;
+  max-height: none;
+}
+.ticktick-review-task-list > .tb-task-card,
+.ticktick-review-task-card {
+  flex-shrink: 0 !important;
+  width: 100%;
+  height: auto !important;
+  box-sizing: border-box;
+}
+.ticktick-review-task-list .tb-card-title {
+  font-size: 0.88rem !important;
+  font-weight: 600 !important;
+  line-height: 1.45 !important;
 }
 .ticktick-review-task-row {
   display: flex;
@@ -10684,21 +10751,107 @@ button.ticktick-habit-edit-btn svg,
   background: var(--background-modifier-border);
   color: var(--text-muted);
 }
-.ticktick-matrix-quadrant-add-btn {
-  background: transparent;
-  border: none;
+.ticktick-matrix-quadrant-add-btn,
+.ticktick-matrix-quadrant-edit-btn {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
   cursor: pointer;
-  padding: 3px 6px;
-  border-radius: 4px;
+  width: 26px !important;
+  height: 26px !important;
+  min-width: 26px !important;
+  min-height: 26px !important;
+  padding: 0 !important;
+  border-radius: 6px;
   color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
   transition: all 0.15s ease;
 }
-.ticktick-matrix-quadrant-add-btn:hover {
-  background: var(--background-modifier-hover);
+.ticktick-matrix-quadrant-add-btn:hover,
+.ticktick-matrix-quadrant-edit-btn:hover {
+  background: var(--background-modifier-hover) !important;
   color: var(--text-normal);
+}
+.ticktick-matrix-quadrant-add-btn svg,
+.ticktick-matrix-quadrant-edit-btn svg {
+  width: 15px !important;
+  height: 15px !important;
+  display: block !important;
+}
+.ticktick-matrix-custom-chip {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  font-size: 9.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+  color: var(--interactive-accent);
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 30%, transparent);
+}
+.modal.ticktick-quadrant-config-modal {
+  display: flex !important;
+  flex-direction: column !important;
+  max-height: min(86vh, 720px) !important;
+  width: min(560px, 92vw) !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+.modal.ticktick-quadrant-config-modal .modal-header,
+.modal.ticktick-quadrant-config-modal .modal-title {
+  flex-shrink: 0;
+  padding: 14px 18px 10px !important;
+  margin: 0 !important;
+  direction: rtl;
+  text-align: right;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.modal.ticktick-quadrant-config-modal .modal-content {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.ticktick-quadrant-config-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px;
+}
+.ticktick-quadrant-config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  direction: rtl;
+}
+.ticktick-quadrant-config-actions {
+  flex-shrink: 0 !important;
+  display: flex !important;
+  flex-wrap: wrap;
+  justify-content: flex-start !important;
+  gap: 8px;
+  padding: 12px 18px !important;
+  margin: 0 !important;
+  border-top: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  direction: rtl;
+}
+.ticktick-quadrant-mode-row,
+.ticktick-quadrant-chips-scroll {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.ticktick-quadrant-chips-scroll {
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 0.2rem 0;
 }
 .ticktick-matrix-task-list {
   flex: 1;
@@ -10706,7 +10859,7 @@ button.ticktick-habit-edit-btn svg,
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-height: 60px;
 }
 .ticktick-matrix-empty {
@@ -10724,27 +10877,13 @@ button.ticktick-habit-edit-btn svg,
   margin: 4px;
   user-select: none;
 }
+.ticktick-matrix-task-list > .tb-task-card,
 .ticktick-matrix-card {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  cursor: grab;
-  user-select: none;
-  transition:
-    transform 0.12s ease,
-    box-shadow 0.12s ease,
-    border-color 0.12s ease;
-  position: relative;
-}
-.ticktick-matrix-card:hover {
-  transform: translateY(-1px);
-  border-color: var(--interactive-accent);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  flex-shrink: 0 !important;
+  width: 100%;
+  min-height: max-content;
+  box-sizing: border-box;
+  height: auto !important;
 }
 .ticktick-matrix-card.is-dragging {
   opacity: 0.35;
@@ -11628,6 +11767,13 @@ button.ticktick-habit-edit-btn svg,
   align-items: center;
   gap: 6px;
   color: var(--text-normal);
+}
+.ticktick-heatmap-subtitle {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 500;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--tb-border-subtle);
 }
 .ticktick-heatmap-kpi-grid {
   display: grid;

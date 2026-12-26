@@ -42,6 +42,15 @@ export interface BridgeSettings {
   enableReminderChime?: boolean;
   maxCacheSnapshots?: number;
   maxBackupCount?: number;
+  eisenhowerQuadrants?: Partial<Record<"q1" | "q2" | "q3" | "q4", EisenhowerQuadrantConfig>>;
+  enabledWorkspaceTabs?: Partial<Record<"board" | "planner" | "matrix" | "timeline" | "review" | "heatmap", boolean>>;
+}
+
+export interface EisenhowerQuadrantConfig {
+  title?: string;
+  subtitle?: string;
+  filterMode?: "default" | "custom";
+  filter?: TaskFilterState;
 }
 
 export interface TaskFilterState {

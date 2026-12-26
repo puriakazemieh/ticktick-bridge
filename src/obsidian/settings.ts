@@ -4,6 +4,7 @@ import { todayInZone } from "../core/date.js";
 import { TickTickWebLoginModal } from "./modals/web-login-modal";
 import { LegacyBackupMigrationModal } from "./modals/legacy-backup-migration-modal";
 import { ManagedReportModal } from "./modals/managed-report-modal";
+import { WORKSPACE_NAV_TABS } from "./components/workspace-header";
 import type TickTickBridgePlugin from "./main";
 
 export class TickTickBridgeSettings extends PluginSettingTab {
@@ -257,13 +258,14 @@ export class TickTickBridgeSettings extends PluginSettingTab {
         }));
 
     new Setting(containerEl)
-      .setName("تقویم برنامه‌ریزی: نمایش تسک‌های تکمیل‌شده")
-      .setDesc("در نماهای تقویم و تایم‌لاین، تسک‌های انجام‌شده نیز نمایش داده شوند (پیش‌فرض: شنبه اول هفته است).")
+      .setName("نمایش تسک‌های تکمیل‌شده")
+      .setDesc("در نماهای تقویم، کانبان و تایم‌لاین، تسک‌های انجام‌شده نیز نمایش داده شوند.")
       .addToggle(toggle => toggle
         .setValue(this.plugin.settings.plannerShowCompleted)
         .onChange(async value => {
           this.plugin.settings.plannerShowCompleted = value;
           await this.plugin.saveSettings();
+          await (this.plugin as unknown as { refreshLocalSurfaces?: () => Promise<void> }).refreshLocalSurfaces?.();
         }));
 
     const savedViews = this.plugin.settings.savedViews || [];
@@ -301,6 +303,38 @@ export class TickTickBridgeSettings extends PluginSettingTab {
           this.plugin.settings.dailyNoteFolder = value.trim();
           await this.plugin.saveSettings();
         }));
+
+    // ══════════════════════════════════════════════════════════
+    // نمایش تب‌های فضای کار (Workspace Tabs Visibility)
+    // ══════════════════════════════════════════════════════════
+    new Setting(containerEl)
+      .setName("🗂️ تب‌های فضای کار (Workspace Tabs)")
+      .setHeading()
+      .setDesc("انتخاب کنید کدام نماها در نوار بالای فضای کار تیک‌تیک نمایش داده شوند.");
+
+    for (const tab of WORKSPACE_NAV_TABS) {
+      new Setting(containerEl)
+        .setName(`نمایش تب «${tab.label}»`)
+        .setDesc(`فعال یا غیرفعال کردن نمایش تب ${tab.label} در نوار ناوبری فضای کار.`)
+        .addToggle(toggle => toggle
+          .setValue(this.plugin.settings.enabledWorkspaceTabs?.[tab.id] !== false)
+          .onChange(async value => {
+            this.plugin.settings.enabledWorkspaceTabs = {
+              ...(this.plugin.settings.enabledWorkspaceTabs ?? {}),
+              [tab.id]: value,
+            };
+            await this.plugin.saveSettings();
+            const enabledMap = this.plugin.settings.enabledWorkspaceTabs ?? {};
+            const anyVisible = WORKSPACE_NAV_TABS.some(t => enabledMap[t.id] !== false);
+            document.querySelectorAll<HTMLElement>(".ticktick-workspace-tabs-bar").forEach(bar => {
+              bar.toggleClass("is-hidden", !anyVisible);
+            });
+            document.querySelectorAll<HTMLElement>(".ticktick-workspace-header .tb-segment-item[data-tab-id]").forEach(btn => {
+              const id = btn.dataset.tabId as typeof tab.id | undefined;
+              if (id) btn.toggleClass("is-hidden", enabledMap[id] === false);
+            });
+          }));
+    }
 
     // ══════════════════════════════════════════════════════════
     // ۴. یادآورها و زنگ هشدار (Reminders & Audio Alerts)

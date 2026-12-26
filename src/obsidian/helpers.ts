@@ -1,6 +1,6 @@
 import { App, Component, MarkdownRenderer, Platform, setIcon } from "obsidian";
 import { checklistSummary } from "../core/checklist.js";
-import { isHabitScheduledForDay, jalaliDateKeyToGregorian } from "../core/date.js";
+import { isHabitScheduledForDay, jalaliDateKeyToGregorian, toDateKey } from "../core/date.js";
 import type { BridgeCache, TaskDraft, TickTickTask, TickTickHabit } from "./types";
 
 export function currentPlatformName() {
@@ -316,8 +316,9 @@ function getTimeZoneOffsetString(timeZone: string, date = new Date()): string {
 
 export function toTaskPayload(draft: TaskDraft, timeZone: string) {
   const description = String(draft.desc ?? draft.content ?? "").trim();
+  const effectiveZone = String(draft.timeZone || timeZone || "Asia/Tehran");
   const rawDue = draft.dueDate ? String(draft.dueDate).trim() : null;
-  const day = rawDue && /^\d{4}-\d{2}-\d{2}/.test(rawDue) ? rawDue.slice(0, 10) : null;
+  const day = rawDue ? toDateKey(rawDue, effectiveZone) : null;
   const tzOffset = getTimeZoneOffsetString(timeZone);
   const isTimed = !draft.isAllDay && Boolean(rawDue && rawDue.includes("T") && !rawDue.includes("00:00:00"));
   const dueDate = day ? (isTimed ? rawDue : `${day}T00:00:00${tzOffset}`) : null;
@@ -326,8 +327,10 @@ export function toTaskPayload(draft: TaskDraft, timeZone: string) {
   if (!dueDate) {
     startDate = null;
   } else if (startDate) {
-    const startDay = startDate.slice(0, 10);
-    if (day && startDay > day) {
+    const startDay = toDateKey(startDate, effectiveZone);
+    if (!startDay || (day && startDay > day)) {
+      startDate = null;
+    } else if (day && startDay === day && !isTimed) {
       startDate = null;
     }
   }

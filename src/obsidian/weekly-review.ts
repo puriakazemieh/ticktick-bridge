@@ -8,12 +8,11 @@ import {
   planClearWeeklyAction,
   planNextWeekAction
 } from "../core/weekly-review.js";
-import { taskPriority } from "./task-priority";
 import { bulkSelectionStore } from "./selection-store";
 import { BulkActionBar } from "./bulk-action-bar";
 import { BulkConfirmModal } from "./modals/bulk-confirm-modal";
 import { TaskDetailsModal } from "./task-details-modal";
-import { formatTaskEstimate } from "../core/task-hierarchy.js";
+import { renderTaskCard } from "./components/task-card-element";
 import type { TickTickTask, TickTickProject } from "./types";
 
 export interface WeeklyReviewHost {
@@ -37,7 +36,6 @@ export class WeeklyReview {
   private weekOffset = 0;
   private activeTab: ReviewTab = "completed";
   private selectedTagFilter: string | null = null;
-  private isSyncing = false;
   private bulkActionBar: BulkActionBar | null = null;
 
   constructor(private element: HTMLElement, private host: WeeklyReviewHost) {
@@ -56,6 +54,8 @@ export class WeeklyReview {
     const today = todayInZone(this.host.timeZone);
     const range = computeWeeklyReviewRange(today, this.weekOffset);
     const allTasks = this.host.tasks();
+    const rawProjects = await Promise.resolve(this.host.projects());
+    const projectMap = new Map((Array.isArray(rawProjects) ? rawProjects : []).map(p => [String(p.id), p]));
     const metrics = computeWeeklyReviewMetrics(allTasks, range, { today, timeZone: this.host.timeZone });
 
     // 1. Header Toolbar
@@ -68,7 +68,7 @@ export class WeeklyReview {
     this.renderTagsSection(metrics.mostUsedTags);
 
     // 4. Tab Navigation & Task List
-    this.renderTabsAndTaskList(metrics);
+    this.renderTabsAndTaskList(metrics, projectMap);
 
     // 5. Mount Bulk Action Bar
     this.bulkActionBar ??= new BulkActionBar(this.element, {
@@ -145,30 +145,6 @@ export class WeeklyReview {
       }
     }
     syncGroup.createSpan({ cls: "ticktick-review-saved-at", text: statusText });
-
-    const syncBtn = syncGroup.createEl("button", {
-      cls: `ticktick-review-sync-btn ${this.isSyncing ? "is-syncing" : ""}`,
-      attr: { "aria-label": "همگام‌سازی دستی" }
-    });
-    const syncIcon = syncBtn.createSpan({ cls: "mod-icon" });
-    setIcon(syncIcon, "refresh-cw");
-    syncBtn.createSpan({ text: "همگام‌سازی" });
-    syncBtn.addEventListener("click", async () => {
-      if (this.isSyncing) return;
-      this.isSyncing = true;
-      syncBtn.addClass("is-syncing");
-      new Notice("در حال همگام‌سازی با TickTick...");
-      try {
-        await this.host.refresh();
-        new Notice("همگام‌سازی با موفقیت انجام شد.");
-      } catch (err) {
-        new Notice(`خطا در همگام‌سازی: ${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        this.isSyncing = false;
-        syncBtn.removeClass("is-syncing");
-        await this.render();
-      }
-    });
   }
 
   private renderMetricsCards(metrics: ReturnType<typeof computeWeeklyReviewMetrics>, today: string, nextWeekStart: string) {
@@ -276,7 +252,10 @@ export class WeeklyReview {
     }
   }
 
-  private renderTabsAndTaskList(metrics: ReturnType<typeof computeWeeklyReviewMetrics>) {
+  private renderTabsAndTaskList(
+    metrics: ReturnType<typeof computeWeeklyReviewMetrics>,
+    projectMap: Map<string, TickTickProject>
+  ) {
     const container = this.element.createDiv({ cls: "ticktick-review-tasks-container" });
 
     // Tabs Bar
@@ -327,86 +306,13 @@ export class WeeklyReview {
     }
 
     for (const task of tasksToShow) {
-      this.renderTaskRow(listWrapper, task);
+      this.renderTaskRow(listWrapper, task, projectMap.get(String(task.projectId)));
     }
   }
 
-  private renderTaskRow(parent: HTMLElement, task: TickTickTask) {
-    const priority = taskPriority(task.priority);
+  private renderTaskRow(parent: HTMLElement, task: TickTickTask, project?: TickTickProject) {
     const isCompleted = Number(task.status ?? 0) !== 0;
 
-    const row = parent.createDiv({
-      cls: `ticktick-review-task-row priority-${priority.value} ${isCompleted ? "is-completed" : ""}`,
-      attr: {
-        role: "button",
-        tabindex: "0"
-      }
-    });
-    row.dataset.taskId = String(task.id);
-
-    if (bulkSelectionStore.isSelected(String(task.id))) {
-      row.addClass("is-bulk-selected");
-    }
-
-    // Checkbox
-    const checkWrap = row.createDiv({ cls: "ticktick-review-task-check" });
-    const check = checkWrap.createEl("input", { type: "checkbox" });
-    check.checked = isCompleted;
-    check.addEventListener("mousedown", e => e.stopPropagation());
-    check.addEventListener("click", e => e.stopPropagation());
-    check.addEventListener("change", async () => {
-      check.disabled = true;
-      try {
-        if (check.checked) {
-          await this.host.complete(task);
-        } else {
-          await this.host.executeBulkOperation([String(task.id)], "reopen", {});
-        }
-        await this.render();
-      } catch (err) {
-        new Notice(`خطا در تغییر وضعیت: ${err instanceof Error ? err.message : String(err)}`);
-        check.checked = !check.checked;
-        check.disabled = false;
-      }
-    });
-
-    // Content
-    const body = row.createDiv({ cls: "ticktick-review-task-body" });
-    body.createSpan({ cls: "ticktick-review-task-title", text: task.title || "بدون عنوان" });
-
-    // Meta Badges
-    const meta = row.createDiv({ cls: "ticktick-review-task-meta" });
-    if (task.projectName) {
-      meta.createSpan({ cls: "ticktick-review-task-proj", text: task.projectName });
-    }
-
-    if (task.dueDate) {
-      meta.createSpan({
-        cls: "ticktick-review-task-date",
-        text: formatPersianDate(task.dueDate, this.host.timeZone)
-      });
-    }
-
-    if (task.parentId) {
-      meta.createSpan({ cls: "ticktick-review-task-proj", text: "↳ زیرتسک" });
-    }
-
-    const estText = formatTaskEstimate(task);
-    if (estText) {
-      meta.createSpan({ cls: "ticktick-review-task-date", text: estText });
-    }
-
-    if (Array.isArray(task.blockedBy) && task.blockedBy.length > 0) {
-      meta.createSpan({ cls: "ticktick-review-task-tag", text: "⛔ وابسته" });
-    }
-
-    if (Array.isArray(task.tags) && task.tags.length > 0) {
-      for (const tag of task.tags.slice(0, 3)) {
-        meta.createSpan({ cls: "ticktick-review-task-tag", text: `#${tag}` });
-      }
-    }
-
-    // Click / Selection Interactions
     const openDetails = () => new TaskDetailsModal(this.host.app, task, {
       complete: () => this.host.complete(task),
       load: item => this.host.load(item),
@@ -418,28 +324,33 @@ export class WeeklyReview {
       allTasks: () => this.host.tasks(),
     }).open();
 
-    row.addEventListener("click", (e) => {
-      if (e.shiftKey || e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        bulkSelectionStore.toggle(String(task.id));
-        return;
-      }
-      openDetails();
+    const card = renderTaskCard(parent, {
+      task,
+      timeZone: this.host.timeZone,
+      projectColor: project?.color,
+      projectName: project?.name ?? task.projectName,
+      movable: false,
+      showProjectPill: true,
+      variant: "board",
+      isBulkSelected: bulkSelectionStore.isSelected(String(task.id)),
+      onToggleBulkSelect: (taskId) => {
+        bulkSelectionStore.toggle(taskId);
+      },
+      onComplete: async (item) => {
+        try {
+          if (isCompleted) {
+            await this.host.executeBulkOperation([String(item.id)], "reopen", {});
+          } else {
+            await this.host.complete(item);
+          }
+          await this.render();
+        } catch (err) {
+          new Notice(`خطا در تغییر وضعیت: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
+      onOpenDetails: () => openDetails(),
     });
-
-    row.addEventListener("keydown", (e) => {
-      if (e.key === "x" || ((e.key === "Enter" || e.key === " ") && (e.shiftKey || e.ctrlKey))) {
-        e.preventDefault();
-        e.stopPropagation();
-        bulkSelectionStore.toggle(String(task.id));
-        return;
-      }
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openDetails();
-      }
-    });
+    card.addClass("ticktick-review-task-card");
   }
 
   // Action 1: Move Overdue to Today

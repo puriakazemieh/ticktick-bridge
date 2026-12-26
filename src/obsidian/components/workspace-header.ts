@@ -10,8 +10,10 @@ import {
 } from "../constants";
 import type TickTickBridgePlugin from "../main";
 
+export type WorkspaceTabId = "board" | "planner" | "matrix" | "timeline" | "review" | "heatmap";
+
 export interface WorkspaceNavTab {
-  id: string;
+  id: WorkspaceTabId;
   label: string;
   icon: string;
   viewType: string;
@@ -120,8 +122,14 @@ export class WorkspaceHeader {
       }
     });
 
+    const enabledTabs = this.options.plugin.settings.enabledWorkspaceTabs ?? {};
+    const visibleTabs = WORKSPACE_NAV_TABS.filter(tab => enabledTabs[tab.id] !== false);
+
     // ── Tier 2: Dedicated Navigation Tab Bar ──
     const tabsBar = header.createDiv({ cls: "ticktick-workspace-tabs-bar" });
+    if (visibleTabs.length === 0) {
+      tabsBar.addClass("is-hidden");
+    }
     const navWrapper = tabsBar.createDiv({ cls: "ticktick-workspace-nav-wrapper" });
     const segmentedControl = navWrapper.createDiv({
       cls: "tb-segmented-control",
@@ -241,14 +249,16 @@ export class WorkspaceHeader {
 
     const tabElements: HTMLElement[] = [];
     for (const tab of WORKSPACE_NAV_TABS) {
+      const isEnabled = enabledTabs[tab.id] !== false;
       const isActive = tab.viewType === this.options.activeViewType;
       const tabBtn = segmentedControl.createEl("button", {
-        cls: `tb-segment-item ${isActive ? "is-active" : ""}`,
+        cls: `tb-segment-item ${isActive ? "is-active" : ""} ${isEnabled ? "" : "is-hidden"}`,
         attr: {
           type: "button",
           role: "tab",
           "aria-selected": isActive ? "true" : "false",
           "aria-label": `نمای ${tab.label}`,
+          "data-tab-id": tab.id,
           tabindex: isActive ? "0" : "-1"
         }
       });

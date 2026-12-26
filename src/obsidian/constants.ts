@@ -40,4 +40,13 @@ export const DEFAULT_SETTINGS: BridgeSettings = {
   enableReminderChime: true,
   maxCacheSnapshots: 5,
   maxBackupCount: 100,
+  eisenhowerQuadrants: {},
+  enabledWorkspaceTabs: {
+    board: true,
+    planner: true,
+    matrix: true,
+    timeline: true,
+    review: true,
+    heatmap: true,
+  },
 };

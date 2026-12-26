@@ -1978,8 +1978,9 @@ function getTimeZoneOffsetString(timeZone, date = /* @__PURE__ */ new Date()) {
 }
 function toTaskPayload(draft, timeZone) {
   const description = String(draft.desc ?? draft.content ?? "").trim();
+  const effectiveZone = String(draft.timeZone || timeZone || "Asia/Tehran");
   const rawDue = draft.dueDate ? String(draft.dueDate).trim() : null;
-  const day = rawDue && /^\d{4}-\d{2}-\d{2}/.test(rawDue) ? rawDue.slice(0, 10) : null;
+  const day = rawDue ? toDateKey(rawDue, effectiveZone) : null;
   const tzOffset = getTimeZoneOffsetString(timeZone);
   const isTimed = !draft.isAllDay && Boolean(rawDue && rawDue.includes("T") && !rawDue.includes("00:00:00"));
   const dueDate = day ? isTimed ? rawDue : `${day}T00:00:00${tzOffset}` : null;
@@ -1987,8 +1988,10 @@ function toTaskPayload(draft, timeZone) {
   if (!dueDate) {
     startDate = null;
   } else if (startDate) {
-    const startDay = startDate.slice(0, 10);
-    if (day && startDay > day) {
+    const startDay = toDateKey(startDate, effectiveZone);
+    if (!startDay || day && startDay > day) {
+      startDate = null;
+    } else if (day && startDay === day && !isTimed) {
       startDate = null;
     }
   }
@@ -2891,8 +2894,13 @@ var TaskEditorModal = class extends import_obsidian5.Modal {
     let description = taskDescription(this.initial);
     let projectId = String(this.initial.projectId ?? this.projects[0]?.id ?? "");
     let parentId = this.initial.parentId ? String(this.initial.parentId) : null;
-    let dueDate = toDateKey(String(this.initial.dueDate ?? ""), String(this.initial.timeZone ?? "Asia/Tehran")) ?? "";
+    const initialTimeZone = String(this.initial.timeZone ?? "Asia/Tehran");
+    const initialDueDate = toDateKey(String(this.initial.dueDate ?? ""), initialTimeZone) ?? "";
+    const initialStartDate = toDateKey(String(this.initial.startDate ?? ""), initialTimeZone) ?? "";
+    const wasMultiDayRange = Boolean(initialStartDate && initialDueDate && initialStartDate < initialDueDate);
+    let dueDate = initialDueDate;
     let reminderTime = reminderTimeFromTask(this.initial);
+    let repeatFlag = this.initial.repeatFlag ? String(this.initial.repeatFlag).trim() : null;
     let priority = typeof this.initial.priority === "number" ? this.initial.priority : 0;
     let titleInputEl = null;
     const titleGroup = fields2.createDiv({ cls: "ticktick-form-group mod-title" });
@@ -3021,6 +3029,162 @@ var TaskEditorModal = class extends import_obsidian5.Modal {
     timeInput.addEventListener("input", () => {
       reminderTime = timeInput.value;
     });
+    const repeatBox = fields2.createDiv({ cls: "ticktick-form-group ticktick-repeat-group" });
+    const repeatLabel = repeatBox.createDiv({ cls: "ticktick-field-label" });
+    const rpIcon = repeatLabel.createSpan({ cls: "ticktick-field-icon" });
+    (0, import_obsidian5.setIcon)(rpIcon, "repeat-2");
+    repeatLabel.createSpan({ text: "\u062A\u06A9\u0631\u0627\u0631 \u062A\u0633\u06A9 (RRULE)" });
+    const REPEAT_PRESETS = [
+      { id: "none", label: "\u0628\u062F\u0648\u0646 \u062A\u06A9\u0631\u0627\u0631", value: null },
+      { id: "daily", label: "\u0647\u0631 \u0631\u0648\u0632", value: "RRULE:FREQ=DAILY;INTERVAL=1" },
+      { id: "weekly", label: "\u0647\u0631 \u0647\u0641\u062A\u0647", value: "RRULE:FREQ=WEEKLY;INTERVAL=1" },
+      { id: "workdays", label: "\u0631\u0648\u0632\u0647\u0627\u06CC \u06A9\u0627\u0631\u06CC (\u0634\u0646\u0628\u0647 \u062A\u0627 \u0686\u0647\u0627\u0631\u0634\u0646\u0628\u0647)", value: "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SA,SU,MO,TU,WE" },
+      { id: "monthly", label: "\u0647\u0631 \u0645\u0627\u0647", value: "RRULE:FREQ=MONTHLY;INTERVAL=1" },
+      { id: "yearly", label: "\u0647\u0631 \u0633\u0627\u0644", value: "RRULE:FREQ=YEARLY;INTERVAL=1" },
+      { id: "custom", label: "\u0633\u0641\u0627\u0631\u0634\u06CC...", value: "__custom__" }
+    ];
+    const WEEKDAYS = [
+      { code: "SA", label: "\u0634\u0646\u0628\u0647" },
+      { code: "SU", label: "\u06CC\u06A9\u0634\u0646\u0628\u0647" },
+      { code: "MO", label: "\u062F\u0648\u0634\u0646\u0628\u0647" },
+      { code: "TU", label: "\u0633\u0647\u200C\u0634\u0646\u0628\u0647" },
+      { code: "WE", label: "\u0686\u0647\u0627\u0631\u0634\u0646\u0628\u0647" },
+      { code: "TH", label: "\u067E\u0646\u062C\u200C\u0634\u0646\u0628\u0647" },
+      { code: "FR", label: "\u062C\u0645\u0639\u0647" }
+    ];
+    let customFreq = "WEEKLY";
+    let customInterval = 1;
+    let customByDay = /* @__PURE__ */ new Set();
+    let selectedRepeatPreset = "none";
+    const parseExistingRepeatFlag = (raw) => {
+      if (!raw) return;
+      const upper = raw.toUpperCase();
+      const matchedPreset = REPEAT_PRESETS.find((p) => p.value && p.value !== "__custom__" && p.value.toUpperCase() === upper);
+      if (matchedPreset) {
+        selectedRepeatPreset = matchedPreset.id;
+        return;
+      }
+      selectedRepeatPreset = "custom";
+      const freqMatch = upper.match(/FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/);
+      if (freqMatch) customFreq = freqMatch[1];
+      const intervalMatch = upper.match(/INTERVAL=(\d+)/);
+      if (intervalMatch) customInterval = Math.max(1, Number.parseInt(intervalMatch[1], 10) || 1);
+      const byDayMatch = upper.match(/BYDAY=([A-Z,]+)/);
+      if (byDayMatch) {
+        customByDay = new Set(byDayMatch[1].split(",").map((d) => d.trim()).filter(Boolean));
+      }
+    };
+    parseExistingRepeatFlag(repeatFlag);
+    const buildCustomRRule = () => {
+      const interval = Math.max(1, Math.floor(customInterval || 1));
+      const parts = [`FREQ=${customFreq}`, `INTERVAL=${interval}`];
+      if (customFreq === "WEEKLY" && customByDay.size > 0) {
+        const ordered = WEEKDAYS.map((w) => w.code).filter((code) => customByDay.has(code));
+        if (ordered.length > 0) parts.push(`BYDAY=${ordered.join(",")}`);
+      }
+      return `RRULE:${parts.join(";")}`;
+    };
+    const repeatTrigger = repeatBox.createEl("button", {
+      type: "button",
+      cls: "ticktick-select-trigger"
+    });
+    const repeatTriggerLabel = repeatTrigger.createSpan({ cls: "ticktick-select-trigger-label" });
+    const repeatChevron = repeatTrigger.createSpan({ cls: "ticktick-select-trigger-chevron" });
+    (0, import_obsidian5.setIcon)(repeatChevron, "chevron-down");
+    const customWrap = repeatBox.createDiv({ cls: "ticktick-habit-weekdays-picker ticktick-repeat-custom-panel" });
+    const renderRepeatUI = () => {
+      const freqLabels = {
+        DAILY: "\u0631\u0648\u0632",
+        WEEKLY: "\u0647\u0641\u062A\u0647",
+        MONTHLY: "\u0645\u0627\u0647",
+        YEARLY: "\u0633\u0627\u0644"
+      };
+      const preset = REPEAT_PRESETS.find((p) => p.id === selectedRepeatPreset);
+      if (selectedRepeatPreset === "custom") {
+        repeatTriggerLabel.setText(
+          repeatFlag ? `\u0633\u0641\u0627\u0631\u0634\u06CC: \u0647\u0631 ${customInterval > 1 ? `${customInterval} ` : ""}${freqLabels[customFreq]}` : "\u0633\u0641\u0627\u0631\u0634\u06CC..."
+        );
+      } else {
+        repeatTriggerLabel.setText(preset?.label ?? "\u0628\u062F\u0648\u0646 \u062A\u06A9\u0631\u0627\u0631");
+      }
+      customWrap.empty();
+      if (selectedRepeatPreset !== "custom") {
+        customWrap.addClass("is-hidden");
+        return;
+      }
+      customWrap.removeClass("is-hidden");
+      const topRow = customWrap.createDiv({ cls: "ticktick-repeat-custom-row" });
+      topRow.createSpan({ cls: "ticktick-setting-label", text: "\u0647\u0631" });
+      const intervalInput = topRow.createEl("input", {
+        type: "number",
+        cls: "ticktick-repeat-interval-input",
+        attr: { min: "1", max: "365" },
+        value: String(customInterval)
+      });
+      intervalInput.addEventListener("input", () => {
+        const num = Number.parseInt(intervalInput.value, 10);
+        customInterval = Number.isNaN(num) || num < 1 ? 1 : num;
+        repeatFlag = buildCustomRRule();
+        previewEl2.setText(repeatFlag);
+        repeatTriggerLabel.setText(`\u0633\u0641\u0627\u0631\u0634\u06CC: \u0647\u0631 ${customInterval > 1 ? `${customInterval} ` : ""}${freqLabels[customFreq]}`);
+      });
+      const freqSelect = topRow.createEl("select", { cls: "dropdown ticktick-repeat-freq-select" });
+      for (const [val, label] of [
+        ["DAILY", "\u0631\u0648\u0632"],
+        ["WEEKLY", "\u0647\u0641\u062A\u0647"],
+        ["MONTHLY", "\u0645\u0627\u0647"],
+        ["YEARLY", "\u0633\u0627\u0644"]
+      ]) {
+        const opt = freqSelect.createEl("option", { value: val, text: label });
+        if (val === customFreq) opt.selected = true;
+      }
+      freqSelect.addEventListener("change", () => {
+        customFreq = freqSelect.value;
+        repeatFlag = buildCustomRRule();
+        renderRepeatUI();
+      });
+      if (customFreq === "WEEKLY") {
+        const weekdaysRow = customWrap.createDiv({ cls: "ticktick-habit-weekdays-row" });
+        for (const day of WEEKDAYS) {
+          const isSelected = customByDay.has(day.code);
+          const pill = weekdaysRow.createEl("button", {
+            cls: `ticktick-weekday-pill ${isSelected ? "is-selected" : ""}`,
+            text: day.label,
+            attr: { type: "button" }
+          });
+          pill.addEventListener("click", () => {
+            if (customByDay.has(day.code)) {
+              customByDay.delete(day.code);
+            } else {
+              customByDay.add(day.code);
+            }
+            repeatFlag = buildCustomRRule();
+            renderRepeatUI();
+          });
+        }
+      }
+      const previewEl2 = customWrap.createDiv({
+        cls: "ticktick-repeat-preview",
+        text: repeatFlag || buildCustomRRule()
+      });
+    };
+    repeatTrigger.addEventListener("click", (event) => {
+      event.preventDefault();
+      const menu = new import_obsidian5.Menu();
+      for (const preset of REPEAT_PRESETS) {
+        menu.addItem((item) => item.setTitle(preset.label).setChecked(selectedRepeatPreset === preset.id).onClick(() => {
+          selectedRepeatPreset = preset.id;
+          if (preset.id === "custom") {
+            repeatFlag = buildCustomRRule();
+          } else {
+            repeatFlag = preset.value;
+          }
+          renderRepeatUI();
+        }));
+      }
+      menu.showAtMouseEvent(event);
+    });
+    renderRepeatUI();
     const priorityGroup = fields2.createDiv({ cls: "ticktick-form-group" });
     const prioLabel = priorityGroup.createDiv({ cls: "ticktick-field-label" });
     const pIcon = prioLabel.createSpan({ cls: "ticktick-field-icon" });
@@ -3642,6 +3806,7 @@ ${indent}${nextNum}. `;
       description = descTextarea.value;
       if (!title.trim() || !projectId) return new import_obsidian5.Notice("\u0644\u0637\u0641\u0627\u064B \u0639\u0646\u0648\u0627\u0646 \u0648 \u067E\u0631\u0648\u0698\u0647 \u062A\u0633\u06A9 \u0631\u0627 \u0645\u0634\u062E\u0635 \u06A9\u0646\u06CC\u062F.");
       if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return new import_obsidian5.Notice("\u062A\u0627\u0631\u06CC\u062E \u0628\u0627\u06CC\u062F \u0628\u0647 \u0634\u06A9\u0644 YYYY-MM-DD \u0628\u0627\u0634\u062F.");
+      const nextStartDate = !dueDate ? null : dueDate !== initialDueDate && !wasMultiDayRange ? null : wasMultiDayRange && initialStartDate > dueDate ? null : this.initial.startDate;
       this.finish({
         ...this.initial,
         title: title.trim(),
@@ -3650,7 +3815,9 @@ ${indent}${nextNum}. `;
         columnId: columnId || null,
         parentId: parentId || null,
         dueDate,
+        startDate: nextStartDate,
         reminderTime,
+        repeatFlag: repeatFlag || null,
         priority,
         tags: selectedTags,
         tagNames: selectedTags
@@ -9860,6 +10027,7 @@ var ProjectTimeline = class {
   }
   zoom = "day";
   colorMode = "project";
+  rangePreset = "1y";
   showBacklog = false;
   filterState = {
     projects: [],
@@ -9891,7 +10059,7 @@ var ProjectTimeline = class {
   computeRenderSignature(tasks) {
     const tasksSig = tasks.map((t) => `${t.id}:${t.status}:${t.startDate ?? ""}:${t.dueDate ?? ""}:${t.title ?? ""}:${t.priority ?? 0}`).join(";");
     const filterSig = JSON.stringify(this.filterState);
-    return `${tasksSig}|${filterSig}|${this.zoom}|${this.colorMode}|${this.showBacklog}|${this.windowStart ?? ""}|${this.windowEnd ?? ""}`;
+    return `${tasksSig}|${filterSig}|${this.zoom}|${this.colorMode}|${this.rangePreset}|${this.showBacklog}|${this.windowStart ?? ""}|${this.windowEnd ?? ""}`;
   }
   async render(force = false) {
     const allTasks = this.host.tasks();
@@ -9923,7 +10091,7 @@ var ProjectTimeline = class {
       timeZone: this.host.timeZone,
       showCompleted: this.host.showCompleted()
     });
-    this.ensureWindowBounds();
+    this.ensureWindowBounds(partitioned.rangeTasks);
     this.renderToolbar();
     const totalBacklogCount = partitioned.backlogTasks.length + partitioned.pointTasks.length;
     this.renderFilterBar(projects, enrichedTasks, totalBacklogCount);
@@ -9946,19 +10114,32 @@ var ProjectTimeline = class {
     });
     void this.bulkActionBar.render();
   }
-  ensureWindowBounds() {
+  ensureWindowBounds(rangeItems = []) {
     if (this.windowStart && this.windowEnd) return;
     const today = todayInZone(this.host.timeZone);
-    if (this.zoom === "day") {
+    if (this.rangePreset === "3m") {
       this.windowStart = shiftCalendarDay(today, -14);
-      this.windowEnd = shiftCalendarDay(today, 45);
-    } else if (this.zoom === "week") {
-      this.windowStart = shiftCalendarDay(today, -28);
-      this.windowEnd = shiftCalendarDay(today, 84);
-    } else {
-      this.windowStart = shiftCalendarDay(today, -60);
-      this.windowEnd = shiftCalendarDay(today, 305);
+      this.windowEnd = shiftCalendarDay(today, 90);
+      return;
     }
+    if (this.rangePreset === "6m") {
+      this.windowStart = shiftCalendarDay(today, -30);
+      this.windowEnd = shiftCalendarDay(today, 180);
+      return;
+    }
+    if (this.rangePreset === "all") {
+      let minStart = shiftCalendarDay(today, -30);
+      let maxEnd = shiftCalendarDay(today, 365);
+      for (const item of rangeItems) {
+        if (item.range.start < minStart) minStart = item.range.start;
+        if (item.range.end > maxEnd) maxEnd = item.range.end;
+      }
+      this.windowStart = shiftCalendarDay(minStart, -7);
+      this.windowEnd = shiftCalendarDay(maxEnd, 14);
+      return;
+    }
+    this.windowStart = shiftCalendarDay(today, -30);
+    this.windowEnd = shiftCalendarDay(today, 365);
   }
   shiftWindow(direction) {
     if (!this.windowStart || !this.windowEnd) return;
@@ -10023,6 +10204,40 @@ var ProjectTimeline = class {
     if (this.windowStart && this.windowEnd) {
       titleDiv.setText(`${formatPersianDate(this.windowStart, this.host.timeZone)} \u062A\u0627 ${formatPersianDate(this.windowEnd, this.host.timeZone)}`);
     }
+    const rangeLabels = {
+      "3m": "\u0628\u0627\u0632\u0647: \u06F3 \u0645\u0627\u0647 \u0622\u06CC\u0646\u062F\u0647",
+      "6m": "\u0628\u0627\u0632\u0647: \u06F6 \u0645\u0627\u0647 \u0622\u06CC\u0646\u062F\u0647",
+      "1y": "\u0628\u0627\u0632\u0647: \u06F1 \u0633\u0627\u0644 \u0622\u06CC\u0646\u062F\u0647",
+      "all": "\u0628\u0627\u0632\u0647: \u0647\u0645\u0647\u0654 \u062A\u0633\u06A9\u200C\u0647\u0627"
+    };
+    const rangeBtn = nav.createDiv({
+      cls: "ticktick-filter-select-wrapper",
+      attr: { role: "button", tabindex: "0", "aria-label": "\u0627\u0646\u062A\u062E\u0627\u0628 \u0628\u0627\u0632\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u062A\u0627\u06CC\u0645\u200C\u0644\u0627\u06CC\u0646" }
+    });
+    (0, import_obsidian17.setIcon)(rangeBtn.createSpan({ cls: "ticktick-select-icon" }), "calendar-clock");
+    rangeBtn.createSpan({ cls: "ticktick-filter-select-label", text: rangeLabels[this.rangePreset] });
+    (0, import_obsidian17.setIcon)(rangeBtn.createSpan({ cls: "ticktick-select-chevron" }), "chevron-down");
+    rangeBtn.addEventListener("click", (event) => {
+      const menu = new import_obsidian17.Menu();
+      for (const [preset, label] of [
+        ["1y", "\u06F1 \u0633\u0627\u0644 \u0622\u06CC\u0646\u062F\u0647 (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636)"],
+        ["all", "\u0647\u0645\u0647\u0654 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0628\u0627\u0632\u0647\u200C\u0627\u06CC"],
+        ["6m", "\u06F6 \u0645\u0627\u0647 \u0622\u06CC\u0646\u062F\u0647"],
+        ["3m", "\u06F3 \u0645\u0627\u0647 \u0622\u06CC\u0646\u062F\u0647"]
+      ]) {
+        menu.addItem((item) => {
+          item.setTitle(label).setChecked(this.rangePreset === preset).onClick(() => {
+            this.rangePreset = preset;
+            this.windowStart = null;
+            this.windowEnd = null;
+            this.savedScrollLeft = null;
+            this.hasInitialScrolled = false;
+            void this.render(true);
+          });
+        });
+      }
+      menu.showAtMouseEvent(event);
+    });
   }
   renderFilterBar(projects, tasks, backlogCount) {
     const filterContainer = this.element.createDiv({ cls: "ticktick-timeline-filter-container" });
@@ -11265,7 +11480,16 @@ var DEFAULT_SETTINGS = {
   reminderLeadMinutes: 5,
   enableReminderChime: true,
   maxCacheSnapshots: 5,
-  maxBackupCount: 100
+  maxBackupCount: 100,
+  eisenhowerQuadrants: {},
+  enabledWorkspaceTabs: {
+    board: true,
+    planner: true,
+    matrix: true,
+    timeline: true,
+    review: true,
+    heatmap: true
+  }
 };
 
 // src/obsidian/modals/habit-editor-modal.ts
@@ -12199,7 +12423,12 @@ var WorkspaceHeader = class {
         }
       }
     });
+    const enabledTabs = this.options.plugin.settings.enabledWorkspaceTabs ?? {};
+    const visibleTabs = WORKSPACE_NAV_TABS.filter((tab) => enabledTabs[tab.id] !== false);
     const tabsBar = header.createDiv({ cls: "ticktick-workspace-tabs-bar" });
+    if (visibleTabs.length === 0) {
+      tabsBar.addClass("is-hidden");
+    }
     const navWrapper = tabsBar.createDiv({ cls: "ticktick-workspace-nav-wrapper" });
     const segmentedControl = navWrapper.createDiv({
       cls: "tb-segmented-control",
@@ -12299,14 +12528,16 @@ var WorkspaceHeader = class {
     let activeTabEl = null;
     const tabElements = [];
     for (const tab of WORKSPACE_NAV_TABS) {
+      const isEnabled = enabledTabs[tab.id] !== false;
       const isActive = tab.viewType === this.options.activeViewType;
       const tabBtn = segmentedControl.createEl("button", {
-        cls: `tb-segment-item ${isActive ? "is-active" : ""}`,
+        cls: `tb-segment-item ${isActive ? "is-active" : ""} ${isEnabled ? "" : "is-hidden"}`,
         attr: {
           type: "button",
           role: "tab",
           "aria-selected": isActive ? "true" : "false",
           "aria-label": `\u0646\u0645\u0627\u06CC ${tab.label}`,
+          "data-tab-id": tab.id,
           tabindex: isActive ? "0" : "-1"
         }
       });
@@ -12891,7 +13122,6 @@ var WeeklyReview = class {
   weekOffset = 0;
   activeTab = "completed";
   selectedTagFilter = null;
-  isSyncing = false;
   bulkActionBar = null;
   destroy() {
     this.bulkActionBar?.destroy();
@@ -12903,11 +13133,13 @@ var WeeklyReview = class {
     const today = todayInZone(this.host.timeZone);
     const range = computeWeeklyReviewRange(today, this.weekOffset);
     const allTasks = this.host.tasks();
+    const rawProjects = await Promise.resolve(this.host.projects());
+    const projectMap = new Map((Array.isArray(rawProjects) ? rawProjects : []).map((p) => [String(p.id), p]));
     const metrics = computeWeeklyReviewMetrics(allTasks, range, { today, timeZone: this.host.timeZone });
     this.renderHeader(range, today);
     this.renderMetricsCards(metrics, today, range.nextWeekAnchor);
     this.renderTagsSection(metrics.mostUsedTags);
-    this.renderTabsAndTaskList(metrics);
+    this.renderTabsAndTaskList(metrics, projectMap);
     this.bulkActionBar ??= new BulkActionBar(this.element, {
       app: this.host.app,
       timeZone: this.host.timeZone,
@@ -12967,29 +13199,6 @@ var WeeklyReview = class {
       }
     }
     syncGroup.createSpan({ cls: "ticktick-review-saved-at", text: statusText });
-    const syncBtn = syncGroup.createEl("button", {
-      cls: `ticktick-review-sync-btn ${this.isSyncing ? "is-syncing" : ""}`,
-      attr: { "aria-label": "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062F\u0633\u062A\u06CC" }
-    });
-    const syncIcon = syncBtn.createSpan({ cls: "mod-icon" });
-    (0, import_obsidian29.setIcon)(syncIcon, "refresh-cw");
-    syncBtn.createSpan({ text: "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC" });
-    syncBtn.addEventListener("click", async () => {
-      if (this.isSyncing) return;
-      this.isSyncing = true;
-      syncBtn.addClass("is-syncing");
-      new import_obsidian29.Notice("\u062F\u0631 \u062D\u0627\u0644 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0628\u0627 TickTick...");
-      try {
-        await this.host.refresh();
-        new import_obsidian29.Notice("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0627\u0646\u062C\u0627\u0645 \u0634\u062F.");
-      } catch (err) {
-        new import_obsidian29.Notice(`\u062E\u0637\u0627 \u062F\u0631 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC: ${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        this.isSyncing = false;
-        syncBtn.removeClass("is-syncing");
-        await this.render();
-      }
-    });
   }
   renderMetricsCards(metrics, today, nextWeekStart) {
     const grid = this.element.createDiv({ cls: "ticktick-review-cards-grid" });
@@ -13074,7 +13283,7 @@ var WeeklyReview = class {
       });
     }
   }
-  renderTabsAndTaskList(metrics) {
+  renderTabsAndTaskList(metrics, projectMap) {
     const container = this.element.createDiv({ cls: "ticktick-review-tasks-container" });
     const tabBar = container.createDiv({ cls: "ticktick-review-tabs-bar" });
     const tabs = [
@@ -13125,70 +13334,11 @@ var WeeklyReview = class {
       return;
     }
     for (const task of tasksToShow) {
-      this.renderTaskRow(listWrapper, task);
+      this.renderTaskRow(listWrapper, task, projectMap.get(String(task.projectId)));
     }
   }
-  renderTaskRow(parent, task) {
-    const priority = taskPriority(task.priority);
+  renderTaskRow(parent, task, project) {
     const isCompleted = Number(task.status ?? 0) !== 0;
-    const row = parent.createDiv({
-      cls: `ticktick-review-task-row priority-${priority.value} ${isCompleted ? "is-completed" : ""}`,
-      attr: {
-        role: "button",
-        tabindex: "0"
-      }
-    });
-    row.dataset.taskId = String(task.id);
-    if (bulkSelectionStore.isSelected(String(task.id))) {
-      row.addClass("is-bulk-selected");
-    }
-    const checkWrap = row.createDiv({ cls: "ticktick-review-task-check" });
-    const check = checkWrap.createEl("input", { type: "checkbox" });
-    check.checked = isCompleted;
-    check.addEventListener("mousedown", (e) => e.stopPropagation());
-    check.addEventListener("click", (e) => e.stopPropagation());
-    check.addEventListener("change", async () => {
-      check.disabled = true;
-      try {
-        if (check.checked) {
-          await this.host.complete(task);
-        } else {
-          await this.host.executeBulkOperation([String(task.id)], "reopen", {});
-        }
-        await this.render();
-      } catch (err) {
-        new import_obsidian29.Notice(`\u062E\u0637\u0627 \u062F\u0631 \u062A\u063A\u06CC\u06CC\u0631 \u0648\u0636\u0639\u06CC\u062A: ${err instanceof Error ? err.message : String(err)}`);
-        check.checked = !check.checked;
-        check.disabled = false;
-      }
-    });
-    const body = row.createDiv({ cls: "ticktick-review-task-body" });
-    body.createSpan({ cls: "ticktick-review-task-title", text: task.title || "\u0628\u062F\u0648\u0646 \u0639\u0646\u0648\u0627\u0646" });
-    const meta = row.createDiv({ cls: "ticktick-review-task-meta" });
-    if (task.projectName) {
-      meta.createSpan({ cls: "ticktick-review-task-proj", text: task.projectName });
-    }
-    if (task.dueDate) {
-      meta.createSpan({
-        cls: "ticktick-review-task-date",
-        text: formatPersianDate(task.dueDate, this.host.timeZone)
-      });
-    }
-    if (task.parentId) {
-      meta.createSpan({ cls: "ticktick-review-task-proj", text: "\u21B3 \u0632\u06CC\u0631\u062A\u0633\u06A9" });
-    }
-    const estText = formatTaskEstimate(task);
-    if (estText) {
-      meta.createSpan({ cls: "ticktick-review-task-date", text: estText });
-    }
-    if (Array.isArray(task.blockedBy) && task.blockedBy.length > 0) {
-      meta.createSpan({ cls: "ticktick-review-task-tag", text: "\u26D4 \u0648\u0627\u0628\u0633\u062A\u0647" });
-    }
-    if (Array.isArray(task.tags) && task.tags.length > 0) {
-      for (const tag of task.tags.slice(0, 3)) {
-        meta.createSpan({ cls: "ticktick-review-task-tag", text: `#${tag}` });
-      }
-    }
     const openDetails = () => new TaskDetailsModal(this.host.app, task, {
       complete: () => this.host.complete(task),
       load: (item) => this.host.load(item),
@@ -13199,27 +13349,33 @@ var WeeklyReview = class {
       },
       allTasks: () => this.host.tasks()
     }).open();
-    row.addEventListener("click", (e) => {
-      if (e.shiftKey || e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        bulkSelectionStore.toggle(String(task.id));
-        return;
-      }
-      openDetails();
+    const card = renderTaskCard(parent, {
+      task,
+      timeZone: this.host.timeZone,
+      projectColor: project?.color,
+      projectName: project?.name ?? task.projectName,
+      movable: false,
+      showProjectPill: true,
+      variant: "board",
+      isBulkSelected: bulkSelectionStore.isSelected(String(task.id)),
+      onToggleBulkSelect: (taskId) => {
+        bulkSelectionStore.toggle(taskId);
+      },
+      onComplete: async (item) => {
+        try {
+          if (isCompleted) {
+            await this.host.executeBulkOperation([String(item.id)], "reopen", {});
+          } else {
+            await this.host.complete(item);
+          }
+          await this.render();
+        } catch (err) {
+          new import_obsidian29.Notice(`\u062E\u0637\u0627 \u062F\u0631 \u062A\u063A\u06CC\u06CC\u0631 \u0648\u0636\u0639\u06CC\u062A: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
+      onOpenDetails: () => openDetails()
     });
-    row.addEventListener("keydown", (e) => {
-      if (e.key === "x" || (e.key === "Enter" || e.key === " ") && (e.shiftKey || e.ctrlKey)) {
-        e.preventDefault();
-        e.stopPropagation();
-        bulkSelectionStore.toggle(String(task.id));
-        return;
-      }
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openDetails();
-      }
-    });
+    card.addClass("ticktick-review-task-card");
   }
   // Action 1: Move Overdue to Today
   async actionMoveOverdue(overdueTasks, today) {
@@ -13496,8 +13652,214 @@ function computeQuadrantDropMutation(task, targetQuadrant, today, timeZone = "As
 }
 
 // src/obsidian/eisenhower-matrix.ts
+init_task_filter();
 init_date();
 init_calendar_range();
+var QuadrantConfigModal = class extends import_obsidian31.Modal {
+  constructor(app, qid, projects, availableTags, initial, onSave) {
+    super(app);
+    this.qid = qid;
+    this.projects = projects;
+    this.availableTags = availableTags;
+    this.initial = initial;
+    this.onSave = onSave;
+    const meta = QUADRANTS[qid];
+    this.title = initial?.title ?? meta.title;
+    this.subtitle = initial?.subtitle ?? meta.subtitle;
+    this.filterMode = initial?.filterMode === "custom" ? "custom" : "default";
+    this.selectedProjects = new Set(initial?.filter?.projects ?? []);
+    this.selectedTags = new Set(initial?.filter?.tags ?? []);
+    this.selectedPriorities = new Set(initial?.filter?.priorities ?? []);
+    const statuses = initial?.filter?.statuses ?? [0];
+    this.statusMode = statuses.length === 0 ? "all" : statuses.includes(2) && !statuses.includes(0) ? "completed" : "open";
+    this.searchText = initial?.filter?.searchText ?? "";
+  }
+  title;
+  subtitle;
+  filterMode;
+  selectedProjects;
+  selectedTags;
+  selectedPriorities;
+  statusMode;
+  searchText;
+  onOpen() {
+    this.modalEl.addClass("ticktick-modal", "ticktick-quadrant-config-modal");
+    this.titleEl.setText(`\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0648 \u0641\u06CC\u0644\u062A\u0631 ${this.qid.toUpperCase()}`);
+    this.renderForm();
+  }
+  renderForm() {
+    const prevScroll = this.contentEl.querySelector(".ticktick-quadrant-config-scroll")?.scrollTop ?? 0;
+    this.contentEl.empty();
+    const meta = QUADRANTS[this.qid];
+    const scrollBody = this.contentEl.createDiv({ cls: "ticktick-quadrant-config-scroll" });
+    const form = scrollBody.createDiv({ cls: "ticktick-quadrant-config-form" });
+    const titleGroup = form.createDiv({ cls: "ticktick-form-group" });
+    titleGroup.createDiv({ cls: "ticktick-field-label", text: "\u0639\u0646\u0648\u0627\u0646 \u0633\u062A\u0648\u0646" });
+    const titleInput = titleGroup.createEl("input", {
+      type: "text",
+      cls: "ticktick-title-input",
+      value: this.title,
+      placeholder: meta.title
+    });
+    titleInput.dir = "rtl";
+    titleInput.addEventListener("input", () => {
+      this.title = titleInput.value;
+    });
+    const subGroup = form.createDiv({ cls: "ticktick-form-group" });
+    subGroup.createDiv({ cls: "ticktick-field-label", text: "\u062A\u0648\u0636\u06CC\u062D \u06A9\u0648\u062A\u0627\u0647" });
+    const subInput = subGroup.createEl("input", {
+      type: "text",
+      cls: "ticktick-title-input",
+      value: this.subtitle,
+      placeholder: meta.subtitle
+    });
+    subInput.dir = "rtl";
+    subInput.addEventListener("input", () => {
+      this.subtitle = subInput.value;
+    });
+    const modeGroup = form.createDiv({ cls: "ticktick-form-group" });
+    modeGroup.createDiv({ cls: "ticktick-field-label", text: "\u0645\u0646\u0637\u0642 \u0646\u0645\u0627\u06CC\u0634 \u062A\u0633\u06A9\u200C\u0647\u0627" });
+    const modeRow = modeGroup.createDiv({ cls: "ticktick-quadrant-mode-row" });
+    const defaultBtn = modeRow.createEl("button", {
+      cls: `ticktick-weekday-pill ${this.filterMode === "default" ? "is-selected" : ""}`,
+      text: "\u067E\u06CC\u0634\u200C\u0641\u0631\u0636 \u0622\u06CC\u0632\u0646\u0647\u0627\u0648\u0631",
+      attr: { type: "button" }
+    });
+    const customBtn = modeRow.createEl("button", {
+      cls: `ticktick-weekday-pill ${this.filterMode === "custom" ? "is-selected" : ""}`,
+      text: "\u0641\u06CC\u0644\u062A\u0631 \u0633\u0641\u0627\u0631\u0634\u06CC (\u0645\u062B\u0644 \u0644\u06CC\u0633\u062A \u0647\u0648\u0634\u0645\u0646\u062F)",
+      attr: { type: "button" }
+    });
+    defaultBtn.addEventListener("click", () => {
+      this.filterMode = "default";
+      this.renderForm();
+    });
+    customBtn.addEventListener("click", () => {
+      this.filterMode = "custom";
+      this.renderForm();
+    });
+    if (this.filterMode === "custom") {
+      const searchGroup = form.createDiv({ cls: "ticktick-form-group" });
+      searchGroup.createDiv({ cls: "ticktick-field-label", text: "\u0645\u062A\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 (\u0627\u062E\u062A\u06CC\u0627\u0631\u06CC)" });
+      const searchInput = searchGroup.createEl("input", {
+        type: "search",
+        cls: "ticktick-matrix-search-input ticktick-input-full-width",
+        value: this.searchText,
+        placeholder: "\u0645\u062B\u0644\u0627\u064B: \u0641\u06CC\u0646\u200C\u062A\u0631\u06A9 \u06CC\u0627 \u06A9\u0644\u0645\u0647\u0654 \u06A9\u0644\u06CC\u062F\u06CC..."
+      });
+      searchInput.dir = "rtl";
+      searchInput.addEventListener("input", () => {
+        this.searchText = searchInput.value;
+      });
+      const statusGroup = form.createDiv({ cls: "ticktick-form-group" });
+      statusGroup.createDiv({ cls: "ticktick-field-label", text: "\u0648\u0636\u0639\u06CC\u062A \u062A\u0633\u06A9\u200C\u0647\u0627" });
+      const statusRow = statusGroup.createDiv({ cls: "ticktick-quadrant-mode-row" });
+      for (const [val, label] of [
+        ["open", "\u0641\u0642\u0637 \u0628\u0627\u0632"],
+        ["completed", "\u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647"],
+        ["all", "\u0647\u0645\u0647"]
+      ]) {
+        const btn = statusRow.createEl("button", {
+          cls: `ticktick-weekday-pill ${this.statusMode === val ? "is-selected" : ""}`,
+          text: label,
+          attr: { type: "button" }
+        });
+        btn.addEventListener("click", () => {
+          this.statusMode = val;
+          this.renderForm();
+        });
+      }
+      const prioGroup = form.createDiv({ cls: "ticktick-form-group" });
+      prioGroup.createDiv({ cls: "ticktick-field-label", text: "\u0627\u0648\u0644\u0648\u06CC\u062A\u200C\u0647\u0627 (\u062E\u0627\u0644\u06CC = \u0647\u0645\u0647)" });
+      const prioRow = prioGroup.createDiv({ cls: "ticktick-quadrant-mode-row" });
+      for (const [val, label] of [
+        [5, "\u0641\u0648\u0631\u06CC"],
+        [3, "\u0645\u062A\u0648\u0633\u0637"],
+        [1, "\u06A9\u0645"],
+        [0, "\u0639\u0627\u062F\u06CC"]
+      ]) {
+        const btn = prioRow.createEl("button", {
+          cls: `ticktick-weekday-pill ${this.selectedPriorities.has(val) ? "is-selected" : ""}`,
+          text: label,
+          attr: { type: "button" }
+        });
+        btn.addEventListener("click", () => {
+          if (this.selectedPriorities.has(val)) this.selectedPriorities.delete(val);
+          else this.selectedPriorities.add(val);
+          this.renderForm();
+        });
+      }
+      if (this.projects.length > 0) {
+        const projGroup = form.createDiv({ cls: "ticktick-form-group" });
+        projGroup.createDiv({ cls: "ticktick-field-label", text: "\u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627 (\u062E\u0627\u0644\u06CC = \u0647\u0645\u0647)" });
+        const projRow = projGroup.createDiv({ cls: "ticktick-quadrant-chips-scroll" });
+        for (const p of this.projects) {
+          const pid = String(p.id);
+          const btn = projRow.createEl("button", {
+            cls: `ticktick-weekday-pill ${this.selectedProjects.has(pid) ? "is-selected" : ""}`,
+            text: p.name,
+            attr: { type: "button" }
+          });
+          btn.addEventListener("click", () => {
+            if (this.selectedProjects.has(pid)) this.selectedProjects.delete(pid);
+            else this.selectedProjects.add(pid);
+            this.renderForm();
+          });
+        }
+      }
+      if (this.availableTags.length > 0) {
+        const tagGroup = form.createDiv({ cls: "ticktick-form-group" });
+        tagGroup.createDiv({ cls: "ticktick-field-label", text: "\u0628\u0631\u0686\u0633\u0628\u200C\u0647\u0627 (\u062E\u0627\u0644\u06CC = \u0647\u0645\u0647)" });
+        const tagRow = tagGroup.createDiv({ cls: "ticktick-quadrant-chips-scroll" });
+        for (const tag of this.availableTags) {
+          const btn = tagRow.createEl("button", {
+            cls: `ticktick-weekday-pill ${this.selectedTags.has(tag) ? "is-selected" : ""}`,
+            text: `#${tag}`,
+            attr: { type: "button" }
+          });
+          btn.addEventListener("click", () => {
+            if (this.selectedTags.has(tag)) this.selectedTags.delete(tag);
+            else this.selectedTags.add(tag);
+            this.renderForm();
+          });
+        }
+      }
+    }
+    const actions = this.contentEl.createDiv({ cls: "modal-button-container ticktick-modal-actions-bar ticktick-quadrant-config-actions" });
+    const resetBtn = actions.createEl("button", { text: "\u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC \u0628\u0647 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636", cls: "mod-warning" });
+    resetBtn.addEventListener("click", async () => {
+      await this.onSave(null);
+      this.close();
+    });
+    actions.createEl("button", { text: "\u0627\u0646\u0635\u0631\u0627\u0641" }).addEventListener("click", () => this.close());
+    const saveBtn = actions.createEl("button", { text: "\u0630\u062E\u06CC\u0631\u0647 \u0641\u06CC\u0644\u062A\u0631 \u0633\u062A\u0648\u0646", cls: "mod-cta" });
+    saveBtn.addEventListener("click", async () => {
+      const filter = {
+        projects: [...this.selectedProjects],
+        tags: [...this.selectedTags],
+        priorities: [...this.selectedPriorities],
+        statuses: this.statusMode === "all" ? [] : this.statusMode === "completed" ? [2] : [0],
+        dateRange: null,
+        searchText: this.searchText.trim(),
+        grouping: "none",
+        sort: "ticktick"
+      };
+      await this.onSave({
+        title: this.title.trim() || meta.title,
+        subtitle: this.subtitle.trim() || meta.subtitle,
+        filterMode: this.filterMode,
+        filter: this.filterMode === "custom" ? filter : void 0
+      });
+      this.close();
+    });
+    if (prevScroll > 0) {
+      scrollBody.scrollTop = prevScroll;
+    }
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
 var EisenhowerMatrix = class {
   constructor(element, host) {
     this.element = element;
@@ -13561,9 +13923,9 @@ var EisenhowerMatrix = class {
     const projectSelect = controls.createEl("select", { cls: "ticktick-matrix-project-select" });
     const defaultOpt = projectSelect.createEl("option", { text: "\u0647\u0645\u0647\u0654 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627", value: "" });
     defaultOpt.selected = !this.selectedProjectId;
-    Promise.resolve(this.host.projects()).then((projects) => {
-      if (Array.isArray(projects)) {
-        for (const proj of projects) {
+    Promise.resolve(this.host.projects()).then((projects2) => {
+      if (Array.isArray(projects2)) {
+        for (const proj of projects2) {
           const opt = projectSelect.createEl("option", { text: proj.name, value: String(proj.id) });
           if (String(proj.id) === this.selectedProjectId) opt.selected = true;
         }
@@ -13573,34 +13935,22 @@ var EisenhowerMatrix = class {
       this.selectedProjectId = projectSelect.value;
       void this.render();
     });
-    const refreshBtn = controls.createEl("button", { cls: "ticktick-matrix-btn" });
-    const refreshIcon = refreshBtn.createSpan();
-    (0, import_obsidian31.setIcon)(refreshIcon, "refresh-cw");
-    refreshBtn.createSpan({ text: "\u0628\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC" });
-    refreshBtn.addEventListener("click", async () => {
-      refreshBtn.disabled = true;
-      try {
-        await this.host.refresh();
-        await this.render();
-      } finally {
-        refreshBtn.disabled = false;
+    const rawProjects = await Promise.resolve(this.host.projects());
+    const projects = Array.isArray(rawProjects) ? rawProjects : [];
+    const projectMap = new Map(projects.map((p) => [String(p.id), p]));
+    const quadrantConfigs = this.host.quadrantConfigs ? this.host.quadrantConfigs() : {};
+    const resolveQuadrantTasks = (qid, defaultTasks) => {
+      const cfg = quadrantConfigs[qid];
+      if (cfg?.filterMode === "custom" && cfg.filter) {
+        return allTasks.filter((t) => matchesTaskFilter(t, cfg.filter, { timeZone: this.host.timeZone }));
       }
-    });
-    const addBtn = controls.createEl("button", {
-      cls: "ticktick-matrix-btn ticktick-matrix-btn-accent ticktick-matrix-add-btn tb-action-add-task",
-      attr: { type: "button", "aria-label": "\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0633\u06A9 \u062C\u062F\u06CC\u062F" }
-    });
-    const addIcon = addBtn.createSpan();
-    (0, import_obsidian31.setIcon)(addIcon, "plus");
-    addBtn.createSpan({ text: "+ \u062A\u0633\u06A9 \u062C\u062F\u06CC\u062F" });
-    addBtn.addEventListener("click", () => {
-      void this.promptAddTask("q1", today);
-    });
+      return defaultTasks;
+    };
     const grid = this.element.createDiv({ cls: "ticktick-matrix-grid" });
-    this.renderQuadrant(grid, "q1", matrixData.q1, today);
-    this.renderQuadrant(grid, "q2", matrixData.q2, today);
-    this.renderQuadrant(grid, "q3", matrixData.q3, today);
-    this.renderQuadrant(grid, "q4", matrixData.q4, today);
+    this.renderQuadrant(grid, "q1", resolveQuadrantTasks("q1", matrixData.q1), today, projects, projectMap, quadrantConfigs.q1);
+    this.renderQuadrant(grid, "q2", resolveQuadrantTasks("q2", matrixData.q2), today, projects, projectMap, quadrantConfigs.q2);
+    this.renderQuadrant(grid, "q3", resolveQuadrantTasks("q3", matrixData.q3), today, projects, projectMap, quadrantConfigs.q3);
+    this.renderQuadrant(grid, "q4", resolveQuadrantTasks("q4", matrixData.q4), today, projects, projectMap, quadrantConfigs.q4);
     if (this.host.executeBulkOperation) {
       this.bulkActionBar = new BulkActionBar(this.element, {
         app: this.host.app,
@@ -13616,7 +13966,7 @@ var EisenhowerMatrix = class {
     }
     this.updateSelectionClasses();
   }
-  renderQuadrant(grid, qid, tasks, today) {
+  renderQuadrant(grid, qid, tasks, today, projects, projectMap, config) {
     const meta = QUADRANTS[qid];
     const quad = grid.createDiv({ cls: `ticktick-matrix-quadrant is-${qid}` });
     quad.dataset.quadrantId = qid;
@@ -13626,12 +13976,38 @@ var EisenhowerMatrix = class {
     badge.setText(qid.toUpperCase());
     const namesDiv = titleGroup.createDiv();
     const nameEl = namesDiv.createDiv({ cls: "ticktick-matrix-quadrant-name" });
-    nameEl.setText(meta.title);
+    nameEl.setText(config?.title || meta.title);
     const descEl = namesDiv.createDiv({ cls: "ticktick-matrix-quadrant-desc" });
-    descEl.setText(meta.subtitle);
+    descEl.setText(config?.subtitle || meta.subtitle);
+    if (config?.filterMode === "custom") {
+      descEl.createSpan({ cls: "ticktick-matrix-custom-chip", text: "\u0641\u06CC\u0644\u062A\u0631 \u0633\u0641\u0627\u0631\u0634\u06CC" });
+    }
     const actions = header.createDiv({ cls: "ticktick-matrix-quadrant-actions" });
     const countBadge = actions.createSpan({ cls: "ticktick-matrix-count-badge" });
     countBadge.setText(String(tasks.length));
+    const editFilterBtn = actions.createEl("button", {
+      cls: "ticktick-matrix-quadrant-edit-btn",
+      attr: {
+        type: "button",
+        "aria-label": `\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0641\u06CC\u0644\u062A\u0631 ${config?.title || meta.shortName}`,
+        title: "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0639\u0646\u0648\u0627\u0646 \u0648 \u0641\u06CC\u0644\u062A\u0631\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0633\u062A\u0648\u0646"
+      }
+    });
+    (0, import_obsidian31.setIcon)(editFilterBtn, "sliders-horizontal");
+    editFilterBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const allTags = [...new Set(this.host.tasks().flatMap((t) => Array.isArray(t.tags) ? t.tags : []).map((t) => String(t).replace(/^[#＃]/, "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fa"));
+      new QuadrantConfigModal(this.host.app, qid, projects, allTags, config, async (nextCfg) => {
+        const currentAll = { ...this.host.quadrantConfigs ? this.host.quadrantConfigs() : {} };
+        if (nextCfg) currentAll[qid] = nextCfg;
+        else delete currentAll[qid];
+        if (this.host.saveQuadrantConfigs) {
+          await this.host.saveQuadrantConfigs(currentAll);
+        }
+        new import_obsidian31.Notice(nextCfg ? `\u0641\u06CC\u0644\u062A\u0631 \u0633\u062A\u0648\u0646 ${qid.toUpperCase()} \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.` : `\u0633\u062A\u0648\u0646 ${qid.toUpperCase()} \u0628\u0647 \u062D\u0627\u0644\u062A \u067E\u06CC\u0634\u200C\u0641\u0631\u0636 \u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC \u0634\u062F.`);
+        await this.render();
+      }).open();
+    });
     const addBtn = actions.createEl("button", {
       cls: "ticktick-matrix-quadrant-add-btn",
       attr: { "aria-label": `\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0633\u06A9 \u0628\u0647 ${meta.shortName}`, title: `\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0633\u06A9 \u0628\u0647 ${meta.shortName}` }
@@ -13639,7 +14015,7 @@ var EisenhowerMatrix = class {
     (0, import_obsidian31.setIcon)(addBtn, "plus");
     addBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      void this.promptAddTask(qid, today);
+      void this.promptAddTask(qid, today, config);
     });
     const list = quad.createDiv({ cls: "ticktick-matrix-task-list" });
     quad.addEventListener("dragover", (e) => {
@@ -13668,16 +14044,20 @@ var EisenhowerMatrix = class {
       return;
     }
     for (const task of tasks) {
-      this.renderTaskCard(list, task, qid, today);
+      const proj = projectMap.get(String(task.projectId));
+      this.renderTaskCard(list, task, qid, proj);
     }
   }
-  renderTaskCard(list, task, qid, today) {
+  renderTaskCard(list, task, qid, project) {
     const card = renderTaskCard(list, {
       task,
       timeZone: this.host.timeZone,
+      projectColor: project?.color ?? task.projectColor,
+      projectName: project?.name ?? task.projectName,
+      showProjectPill: true,
       movable: true,
       dragType: "application/x-ticktick-task-id",
-      variant: "matrix",
+      variant: "board",
       onComplete: async (t) => {
         try {
           await this.host.complete(t);
@@ -13746,25 +14126,31 @@ var EisenhowerMatrix = class {
       this.isMutating = false;
     }
   }
-  async promptAddTask(qid, today) {
+  async promptAddTask(qid, today, config) {
     if (!this.host.createTask) {
       new import_obsidian31.Notice("\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0633\u06A9 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u062D\u06CC\u0637 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u062F.");
       return;
     }
     let initial = {};
-    switch (qid) {
-      case "q1":
-        initial = { priority: 5, dueDate: today };
-        break;
-      case "q2":
-        initial = { priority: 5, dueDate: shiftCalendarDay(today, 3) };
-        break;
-      case "q3":
-        initial = { priority: 1, dueDate: today };
-        break;
-      case "q4":
-        initial = { priority: 0 };
-        break;
+    if (config?.filterMode === "custom" && config.filter) {
+      if (config.filter.projects?.length === 1) initial.projectId = config.filter.projects[0];
+      if (config.filter.tags?.length) initial.tags = [...config.filter.tags];
+      if (config.filter.priorities?.length === 1) initial.priority = config.filter.priorities[0];
+    } else {
+      switch (qid) {
+        case "q1":
+          initial = { priority: 5, dueDate: today };
+          break;
+        case "q2":
+          initial = { priority: 5, dueDate: shiftCalendarDay(today, 3) };
+          break;
+        case "q3":
+          initial = { priority: 1, dueDate: today };
+          break;
+        case "q4":
+          initial = { priority: 0 };
+          break;
+      }
     }
     try {
       await this.host.createTask(initial);
@@ -14952,7 +15338,7 @@ function computeAnnualHeatmapData(tasks = [], habitCheckins = {}, habits = [], o
   }
   for (const t of tasks) {
     if (!t || Number(t.status ?? 0) === 0) continue;
-    const completedDay = toDateKey(t.completedTime || t.dueDate, t.timeZone || timeZone);
+    const completedDay = toDateKey(t.completedTime || t.dueDate, timeZone);
     if (completedDay && dayMap.has(completedDay)) {
       dayMap.get(completedDay).tasks.push(String(t.title ?? ""));
     }
@@ -14963,7 +15349,8 @@ function computeAnnualHeatmapData(tasks = [], habitCheckins = {}, habits = [], o
     const hName = habitNameMap.get(String(habitId)) || "\u0639\u0627\u062F\u062A";
     for (const entry of checkinEntries) {
       if (!entry) continue;
-      const isCompleted = Number(entry.status ?? 0) === 2 || Number(entry.value ?? 0) >= Number(entry.goal ?? 1);
+      const goal = Number(entry.goal ?? 1);
+      const isCompleted = Number(entry.status ?? 0) === 2 || goal > 0 && Number(entry.value ?? 0) >= goal;
       if (!isCompleted) continue;
       const dayKey = normalizeHabitStamp(entry.stamp);
       if (dayKey && dayMap.has(dayKey)) {
@@ -15093,22 +15480,11 @@ var ActivityHeatmap = class {
     const title = titleGroup.createDiv({ cls: "ticktick-heatmap-title" });
     const iconSpan = title.createSpan();
     (0, import_obsidian37.setIcon)(iconSpan, "flame");
-    title.createSpan({ text: "\u0647\u06CC\u062A\u200C\u0645\u067E \u0641\u0639\u0627\u0644\u06CC\u062A \u0648 \u067E\u06CC\u0648\u0633\u062A\u06AF\u06CC \u0633\u0627\u0644\u0627\u0646\u0647 (Activity Heatmap)" });
-    if (this.host.refresh) {
-      const refreshBtn = header.createEl("button", {
-        cls: "ticktick-matrix-btn",
-        text: "\u0628\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC"
-      });
-      refreshBtn.addEventListener("click", async () => {
-        refreshBtn.disabled = true;
-        try {
-          await this.host.refresh?.();
-          await this.render();
-        } finally {
-          refreshBtn.disabled = false;
-        }
-      });
-    }
+    title.createSpan({ text: "\u0647\u06CC\u062A\u200C\u0645\u067E \u0641\u0639\u0627\u0644\u06CC\u062A \u0648 \u067E\u06CC\u0648\u0633\u062A\u06AF\u06CC \u0633\u0627\u0644\u0627\u0646\u0647" });
+    titleGroup.createSpan({
+      cls: "ticktick-heatmap-subtitle",
+      text: `${formatPersianDate(data.rangeStart)} \u062A\u0627 ${formatPersianDate(data.rangeEnd)}`
+    });
     const kpiGrid = this.element.createDiv({ cls: "ticktick-heatmap-kpi-grid" });
     this.renderKpi(kpiGrid, "\u{1F525} \u067E\u06CC\u0648\u0633\u062A\u06AF\u06CC \u062C\u0627\u0631\u06CC", `${data.summary.currentStreak} \u0631\u0648\u0632`);
     this.renderKpi(kpiGrid, "\u{1F3C6} \u0628\u0647\u062A\u0631\u06CC\u0646 \u0631\u06A9\u0648\u0631\u062F", `${data.summary.longestStreak} \u0631\u0648\u0632`);
@@ -15126,7 +15502,7 @@ var ActivityHeatmap = class {
     for (const m of data.monthLabels) {
       const monthName = PERSIAN_MONTH_NAMES[m.monthCode] || m.monthCode;
       const monthPill = monthsRow.createSpan({ cls: "ticktick-heatmap-month-pill", text: monthName });
-      monthPill.style.right = `${m.colIndex * 15}px`;
+      monthPill.setCssStyles({ right: `${m.colIndex * 15}px` });
     }
     const weeksRow = colsContainer.createDiv({ cls: "ticktick-heatmap-weeks-row" });
     for (const week of data.weeks) {
@@ -15187,8 +15563,10 @@ var ActivityHeatmap = class {
     }
     const x = e.clientX + 10;
     const y = e.clientY + 10;
-    tooltip.style.left = `${Math.min(window.innerWidth - 250, x)}px`;
-    tooltip.style.top = `${Math.min(window.innerHeight - 150, y)}px`;
+    tooltip.setCssStyles({
+      left: `${Math.min(window.innerWidth - 250, x)}px`,
+      top: `${Math.min(window.innerHeight - 150, y)}px`
+    });
   }
   removeTooltip() {
     this.tooltipEl?.remove();
@@ -16392,9 +16770,10 @@ var TickTickBridgeSettings = class extends import_obsidian46.PluginSettingTab {
       await this.plugin.saveSettings();
       this.plugin.configureRibbonIcons();
     }));
-    new import_obsidian46.Setting(containerEl).setName("\u062A\u0642\u0648\u06CC\u0645 \u0628\u0631\u0646\u0627\u0645\u0647\u200C\u0631\u06CC\u0632\u06CC: \u0646\u0645\u0627\u06CC\u0634 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647").setDesc("\u062F\u0631 \u0646\u0645\u0627\u0647\u0627\u06CC \u062A\u0642\u0648\u06CC\u0645 \u0648 \u062A\u0627\u06CC\u0645\u200C\u0644\u0627\u06CC\u0646\u060C \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u0646\u06CC\u0632 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u0646\u062F (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u0634\u0646\u0628\u0647 \u0627\u0648\u0644 \u0647\u0641\u062A\u0647 \u0627\u0633\u062A).").addToggle((toggle) => toggle.setValue(this.plugin.settings.plannerShowCompleted).onChange(async (value) => {
+    new import_obsidian46.Setting(containerEl).setName("\u0646\u0645\u0627\u06CC\u0634 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647").setDesc("\u062F\u0631 \u0646\u0645\u0627\u0647\u0627\u06CC \u062A\u0642\u0648\u06CC\u0645\u060C \u06A9\u0627\u0646\u0628\u0627\u0646 \u0648 \u062A\u0627\u06CC\u0645\u200C\u0644\u0627\u06CC\u0646\u060C \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u0646\u06CC\u0632 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u0646\u062F.").addToggle((toggle) => toggle.setValue(this.plugin.settings.plannerShowCompleted).onChange(async (value) => {
       this.plugin.settings.plannerShowCompleted = value;
       await this.plugin.saveSettings();
+      await this.plugin.refreshLocalSurfaces?.();
     }));
     const savedViews = this.plugin.settings.savedViews || [];
     const savedSetting = new import_obsidian46.Setting(containerEl).setName("\u0646\u0645\u0627\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 (Saved Views)").setDesc(`${savedViews.length} \u0646\u0645\u0627\u06CC \u0633\u0641\u0627\u0631\u0634\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A. \u0627\u06CC\u0646 \u0646\u0645\u0627\u0647\u0627 \u062A\u0631\u06A9\u06CC\u0628\u200C\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631 \u0648 \u062C\u0633\u062A\u200C\u0648\u062C\u0648\u06CC \u0634\u0645\u0627 \u062F\u0631 \u06A9\u0627\u0646\u0628\u0627\u0646 \u0631\u0627 \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u06A9\u0646\u0646\u062F.`);
@@ -16414,6 +16793,25 @@ var TickTickBridgeSettings = class extends import_obsidian46.PluginSettingTab {
       this.plugin.settings.dailyNoteFolder = value.trim();
       await this.plugin.saveSettings();
     }));
+    new import_obsidian46.Setting(containerEl).setName("\u{1F5C2}\uFE0F \u062A\u0628\u200C\u0647\u0627\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631 (Workspace Tabs)").setHeading().setDesc("\u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F \u06A9\u062F\u0627\u0645 \u0646\u0645\u0627\u0647\u0627 \u062F\u0631 \u0646\u0648\u0627\u0631 \u0628\u0627\u0644\u0627\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631 \u062A\u06CC\u06A9\u200C\u062A\u06CC\u06A9 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u0646\u062F.");
+    for (const tab of WORKSPACE_NAV_TABS) {
+      new import_obsidian46.Setting(containerEl).setName(`\u0646\u0645\u0627\u06CC\u0634 \u062A\u0628 \xAB${tab.label}\xBB`).setDesc(`\u0641\u0639\u0627\u0644 \u06CC\u0627 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u06A9\u0631\u062F\u0646 \u0646\u0645\u0627\u06CC\u0634 \u062A\u0628 ${tab.label} \u062F\u0631 \u0646\u0648\u0627\u0631 \u0646\u0627\u0648\u0628\u0631\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631.`).addToggle((toggle) => toggle.setValue(this.plugin.settings.enabledWorkspaceTabs?.[tab.id] !== false).onChange(async (value) => {
+        this.plugin.settings.enabledWorkspaceTabs = {
+          ...this.plugin.settings.enabledWorkspaceTabs ?? {},
+          [tab.id]: value
+        };
+        await this.plugin.saveSettings();
+        const enabledMap = this.plugin.settings.enabledWorkspaceTabs ?? {};
+        const anyVisible = WORKSPACE_NAV_TABS.some((t) => enabledMap[t.id] !== false);
+        document.querySelectorAll(".ticktick-workspace-tabs-bar").forEach((bar) => {
+          bar.toggleClass("is-hidden", !anyVisible);
+        });
+        document.querySelectorAll(".ticktick-workspace-header .tb-segment-item[data-tab-id]").forEach((btn) => {
+          const id = btn.dataset.tabId;
+          if (id) btn.toggleClass("is-hidden", enabledMap[id] === false);
+        });
+      }));
+    }
     new import_obsidian46.Setting(containerEl).setName("\u{1F514} \u06CC\u0627\u062F\u0622\u0648\u0631\u0647\u0627 \u0648 \u0632\u0646\u06AF \u0647\u0634\u062F\u0627\u0631 (Reminders & Alerts)").setHeading();
     new import_obsidian46.Setting(containerEl).setName("\u06CC\u0627\u062F\u0622\u0648\u0631\u0647\u0627\u06CC \u0633\u0631\u0631\u0633\u06CC\u062F \u062A\u0633\u06A9\u200C\u0647\u0627 (Due Reminders)").setDesc("\u0628\u0631\u0631\u0633\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u0648\u0639\u062F \u0633\u0631\u0631\u0633\u06CC\u062F \u062A\u0633\u06A9\u200C\u0647\u0627 \u0648 \u0646\u0645\u0627\u06CC\u0634 \u0646\u0648\u062A\u06CC\u0641\u06CC\u06A9\u06CC\u0634\u0646 \u0628\u0627 \u0642\u0627\u0628\u0644\u06CC\u062A \u0627\u0646\u062C\u0627\u0645 \u06CC\u0627 \u062A\u0639\u0648\u06CC\u0642 (Snooze).").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableDueReminders !== false).onChange(async (value) => {
       this.plugin.settings.enableDueReminders = value;
@@ -16782,11 +17180,14 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
     return this.noteImport.apply(rows);
   }
   plannerHost() {
+    const plugin = this;
     return {
       app: this.app,
       timeZone: this.settings.timeZone,
       firstWeekday: 6,
-      showCompleted: this.settings.plannerShowCompleted,
+      get showCompleted() {
+        return plugin.settings.plannerShowCompleted;
+      },
       tasks: () => this.cache.tasks,
       // This host is called by an explicit toolbar action. Let the central
       // sync layer report an honest success/fallback/error notification.
@@ -17013,7 +17414,12 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       load: async (task) => this.loadTaskDetails(task),
       edit: async (task) => this.editTaskFromSurface(task),
       deleteTask: async (task) => this.deleteTask(task),
-      executeBulkOperation: async (taskIds, op, params) => this.executeBulkOperation(taskIds, op, params)
+      executeBulkOperation: async (taskIds, op, params) => this.executeBulkOperation(taskIds, op, params),
+      quadrantConfigs: () => this.settings.eisenhowerQuadrants || {},
+      saveQuadrantConfigs: async (configs) => {
+        this.settings.eisenhowerQuadrants = configs || {};
+        await this.saveSettings();
+      }
     };
   }
   timeblockingPlannerHost() {
@@ -17443,17 +17849,36 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
     } else {
       tasks = [...taskIndex.values()].filter((task) => Number(task?.status ?? 0) === 0);
     }
+    const openIds = new Set(tasks.map((task) => String(task.id)));
+    const hasCompletedHistory = this.cache.tasks.some((task) => Number(task.status ?? 0) === 2);
+    const shouldFetchFullHistory = !cacheAvailable || refreshRemoteMetadata || !hasCompletedHistory;
+    const webCompleted = await this.webCompletedTasks(shouldFetchFullHistory ? 365 : 90, shouldFetchFullHistory ? 500 : 100);
+    const completedById = /* @__PURE__ */ new Map();
+    for (const prev of this.cache.tasks) {
+      if (prev?.id && Number(prev.status ?? 0) === 2 && !openIds.has(String(prev.id))) {
+        completedById.set(String(prev.id), prev);
+      }
+    }
+    if (webCompleted) {
+      for (const done of webCompleted) {
+        if (!done?.id || openIds.has(String(done.id))) continue;
+        completedById.set(String(done.id), mergeTaskDetails(completedById.get(String(done.id)), done));
+      }
+    }
+    const mergedCompleted = [...completedById.values()].sort((a, b) => String(b.completedTime ?? b.dueDate ?? "").localeCompare(String(a.completedTime ?? a.dueDate ?? ""))).slice(0, 500);
+    tasks = [...tasks, ...mergedCompleted];
     for (const [projectId, board] of Object.entries(projectBoards)) {
       const prior = new Map((board.tasks ?? []).map((task) => [String(task.id), task]));
       board.tasks = tasks.filter((task) => projectId === "inbox" ? Boolean(task.isInbox) : String(task?.projectId ?? "") === projectId).map((task) => mergeTaskDetails(prior.get(String(task.id)), task));
     }
     const activeHabits = habits.filter((habit) => habit.status === void 0 || habit.status === 0);
     const checkins = { ...this.cache.habitCheckins };
-    const webCheckins = await this.webHabitCheckins(activeHabits.map((habit) => habit.id), today, 91);
     const hasCachedCheckins = Object.keys(checkins).length > 0;
+    const webHistoryDays = !cacheAvailable || refreshRemoteMetadata || !hasCachedCheckins ? 365 : 91;
+    const webCheckins = await this.webHabitCheckins(activeHabits.map((habit) => habit.id), today, webHistoryDays);
     const shouldFetchOfficialCheckins = !cacheAvailable || refreshRemoteMetadata || !hasCachedCheckins || webCheckins === null;
     if (shouldFetchOfficialCheckins && activeHabits.length) {
-      const historyRangeDays = !cacheAvailable || refreshRemoteMetadata || !hasCachedCheckins ? 90 : 14;
+      const historyRangeDays = !cacheAvailable || refreshRemoteMetadata || !hasCachedCheckins ? 365 : 14;
       const fromDay = shiftIsoDay(today, -historyRangeDays);
       try {
         const officialDocuments = await client.getHabitCheckins(activeHabits.map((habit) => habit.id), fromDay, today);
@@ -17591,6 +18016,12 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
           this.cache.tasks = this.cache.tasks.map((task) => task.id === targetId ? next : task);
           for (const board of Object.values(this.cache.projectBoards)) {
             board.tasks = (board.tasks ?? []).map((task) => task.id === targetId ? next : task);
+          }
+        } else if (type === "complete" && prior) {
+          const doneTask = { ...prior, status: 2, completedTime: (/* @__PURE__ */ new Date()).toISOString() };
+          this.cache.tasks = this.cache.tasks.map((task) => task.id === targetId ? doneTask : task);
+          for (const board of Object.values(this.cache.projectBoards)) {
+            board.tasks = (board.tasks ?? []).map((task) => task.id === targetId ? doneTask : task);
           }
         } else {
           this.cache.tasks = this.cache.tasks.filter((task) => task.id !== targetId);
@@ -18395,6 +18826,25 @@ var TickTickBridgePlugin = class extends import_obsidian47.Plugin {
       ...task,
       projectName: String(task.projectName ?? projectNames.get(String(task.projectId ?? "")) ?? "\u0648\u0631\u0648\u062F\u06CC")
     }));
+  }
+  async webCompletedTasks(days = 90, limit = 200) {
+    try {
+      const now = /* @__PURE__ */ new Date();
+      const from = new Date(now.getTime() - Math.max(1, days) * 864e5);
+      const pad3 = (n) => String(n).padStart(2, "0");
+      const fmt = (d) => `${d.getUTCFullYear()}-${pad3(d.getUTCMonth() + 1)}-${pad3(d.getUTCDate())} ${pad3(d.getUTCHours())}:${pad3(d.getUTCMinutes())}:${pad3(d.getUTCSeconds())}`;
+      const path = `project/all/completedInAll/?from=${encodeURIComponent(fmt(from))}&to=${encodeURIComponent(fmt(now))}&limit=${Math.max(1, Math.min(500, limit))}`;
+      const result = await this.webRequest(path);
+      if (!Array.isArray(result)) return null;
+      const projectNames = new Map(this.cache.projects.map((p) => [String(p.id), p.name]));
+      return result.filter((task) => Boolean(task?.id)).map((task) => ({
+        ...task,
+        status: 2,
+        projectName: String(task.projectName ?? projectNames.get(String(task.projectId ?? "")) ?? "\u0648\u0631\u0648\u062F\u06CC")
+      }));
+    } catch {
+      return null;
+    }
   }
   async tasksForDay(day) {
     if (this.hasCache()) return this.cachedTasksForDay(day);

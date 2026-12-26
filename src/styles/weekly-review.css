@@ -5,10 +5,12 @@
 .ticktick-weekly-review-root {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px;
-  height: 100%;
-  overflow-y: auto;
+  gap: 14px;
+  padding: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  overflow: visible;
   box-sizing: border-box;
   font-family: var(--tb-font-persian, var(--font-text));
   color: var(--text-normal);
@@ -324,34 +326,43 @@
 .ticktick-review-tasks-container {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 250px;
+  flex: 0 0 auto;
+  min-height: 0;
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   border-radius: 12px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .ticktick-review-tabs-bar {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  flex-shrink: 0 !important;
+  gap: 6px;
+  min-height: 48px;
   padding: 8px 12px;
   background: var(--background-secondary-alt, var(--background-secondary));
   border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: 12px 12px 0 0;
   overflow-x: auto;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
 }
 
 .ticktick-review-tab-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   height: 32px;
+  min-height: 32px;
   padding: 0 14px;
   border-radius: var(--tb-radius-pill, 9999px);
   background: transparent;
   border: none;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--text-muted);
   cursor: pointer;
   transition: all var(--tb-motion-smooth);
@@ -384,10 +395,24 @@
 .ticktick-review-task-list {
   display: flex;
   flex-direction: column;
-  padding: 8px;
-  gap: 6px;
-  overflow-y: auto;
-  max-height: 480px;
+  padding: 10px;
+  gap: 8px;
+  overflow: visible;
+  max-height: none;
+}
+
+.ticktick-review-task-list > .tb-task-card,
+.ticktick-review-task-card {
+  flex-shrink: 0 !important;
+  width: 100%;
+  height: auto !important;
+  box-sizing: border-box;
+}
+
+.ticktick-review-task-list .tb-card-title {
+  font-size: 0.88rem !important;
+  font-weight: 600 !important;
+  line-height: 1.45 !important;
 }
 
 .ticktick-review-task-row {

@@ -358,11 +358,12 @@ export default class TickTickBridgePlugin extends Plugin {
   async importSelectedTickTickNotes(rows: Array<{ note: TickTickNote; path: string; selected?: boolean }>) { return this.noteImport.apply(rows); }
 
   plannerHost() {
+    const plugin = this;
     return {
       app: this.app,
       timeZone: this.settings.timeZone,
       firstWeekday: 6,
-      showCompleted: this.settings.plannerShowCompleted,
+      get showCompleted() { return plugin.settings.plannerShowCompleted; },
       tasks: () => this.cache.tasks,
       // This host is called by an explicit toolbar action. Let the central
       // sync layer report an honest success/fallback/error notification.
@@ -564,6 +565,11 @@ export default class TickTickBridgePlugin extends Plugin {
       edit: async (task: TickTickTask) => this.editTaskFromSurface(task),
       deleteTask: async (task: TickTickTask) => this.deleteTask(task),
       executeBulkOperation: async (taskIds: string[], op: string, params: any) => this.executeBulkOperation(taskIds, op, params),
+      quadrantConfigs: () => this.settings.eisenhowerQuadrants || {},
+      saveQuadrantConfigs: async (configs: BridgeSettings["eisenhowerQuadrants"]) => {
+        this.settings.eisenhowerQuadrants = configs || {};
+        await this.saveSettings();
+      },
     };
   }
 
@@ -1031,6 +1037,30 @@ export default class TickTickBridgePlugin extends Plugin {
       tasks = [...taskIndex.values()].filter(task => Number(task?.status ?? 0) === 0);
     }
 
+    // Fetch recently completed tasks from the TickTick web API when available,
+    // and keep completed tasks in cache so Completed view, Kanban, Calendar,
+    // Timeline, Heatmap, and Weekly Review can actually display them.
+    const openIds = new Set(tasks.map(task => String(task.id)));
+    const hasCompletedHistory = this.cache.tasks.some(task => Number(task.status ?? 0) === 2);
+    const shouldFetchFullHistory = !cacheAvailable || refreshRemoteMetadata || !hasCompletedHistory;
+    const webCompleted = await this.webCompletedTasks(shouldFetchFullHistory ? 365 : 90, shouldFetchFullHistory ? 500 : 100);
+    const completedById = new Map<string, TickTickTask>();
+    for (const prev of this.cache.tasks) {
+      if (prev?.id && Number(prev.status ?? 0) === 2 && !openIds.has(String(prev.id))) {
+        completedById.set(String(prev.id), prev);
+      }
+    }
+    if (webCompleted) {
+      for (const done of webCompleted) {
+        if (!done?.id || openIds.has(String(done.id))) continue;
+        completedById.set(String(done.id), mergeTaskDetails(completedById.get(String(done.id)), done) as TickTickTask);
+      }
+    }
+    const mergedCompleted = [...completedById.values()]
+      .sort((a, b) => String(b.completedTime ?? b.dueDate ?? "").localeCompare(String(a.completedTime ?? a.dueDate ?? "")))
+      .slice(0, 500);
+    tasks = [...tasks, ...mergedCompleted];
+
     for (const [projectId, board] of Object.entries(projectBoards)) {
       const prior = new Map<string, TickTickTask>((board.tasks ?? []).map((task: TickTickTask) => [String(task.id), task]));
       board.tasks = tasks
@@ -1041,15 +1071,16 @@ export default class TickTickBridgePlugin extends Plugin {
     const checkins: Record<string, CachedHabitCheckin[]> = { ...this.cache.habitCheckins };
 
     // 1. The web feed is queried if an unofficial web session exists.
-    const webCheckins = await this.webHabitCheckins(activeHabits.map((habit: { id: string }) => habit.id), today, 91);
+    const hasCachedCheckins = Object.keys(checkins).length > 0;
+    const webHistoryDays = (!cacheAvailable || refreshRemoteMetadata || !hasCachedCheckins) ? 365 : 91;
+    const webCheckins = await this.webHabitCheckins(activeHabits.map((habit: { id: string }) => habit.id), today, webHistoryDays);
 
     // 2. If web checkins are unavailable (session expired/absent), or on full/manual sync,
     // or if the local cache has no checkins yet: fetch reliably from the official Token API.
-    const hasCachedCheckins = Object.keys(checkins).length > 0;
     const shouldFetchOfficialCheckins = !cacheAvailable || refreshRemoteMetadata || !hasCachedCheckins || (webCheckins === null);
 
     if (shouldFetchOfficialCheckins && activeHabits.length) {
-      const historyRangeDays = (!cacheAvailable || refreshRemoteMetadata || !hasCachedCheckins) ? 90 : 14;
+      const historyRangeDays = (!cacheAvailable || refreshRemoteMetadata || !hasCachedCheckins) ? 365 : 14;
       const fromDay = shiftIsoDay(today, -historyRangeDays);
       try {
         const officialDocuments = await client.getHabitCheckins(activeHabits.map((habit: { id: string }) => habit.id), fromDay, today);
@@ -1196,6 +1227,12 @@ export default class TickTickBridgePlugin extends Plugin {
           this.cache.tasks = this.cache.tasks.map(task => task.id === targetId ? next : task);
           for (const board of Object.values(this.cache.projectBoards)) {
             board.tasks = (board.tasks ?? []).map((task: TickTickTask) => task.id === targetId ? next : task);
+          }
+        } else if (type === "complete" && prior) {
+          const doneTask = { ...prior, status: 2, completedTime: new Date().toISOString() } as TickTickTask;
+          this.cache.tasks = this.cache.tasks.map(task => task.id === targetId ? doneTask : task);
+          for (const board of Object.values(this.cache.projectBoards)) {
+            board.tasks = (board.tasks ?? []).map((task: TickTickTask) => task.id === targetId ? doneTask : task);
           }
         } else {
           this.cache.tasks = this.cache.tasks.filter(task => task.id !== targetId);
@@ -2056,6 +2093,28 @@ export default class TickTickBridgePlugin extends Plugin {
         ...task,
         projectName: String(task.projectName ?? projectNames.get(String(task.projectId ?? "")) ?? "ورودی"),
       }));
+  }
+
+  async webCompletedTasks(days = 90, limit = 200): Promise<TickTickTask[] | null> {
+    try {
+      const now = new Date();
+      const from = new Date(now.getTime() - Math.max(1, days) * 86400000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const fmt = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+      const path = `project/all/completedInAll/?from=${encodeURIComponent(fmt(from))}&to=${encodeURIComponent(fmt(now))}&limit=${Math.max(1, Math.min(500, limit))}`;
+      const result = await this.webRequest(path);
+      if (!Array.isArray(result)) return null;
+      const projectNames = new Map(this.cache.projects.map(p => [String(p.id), p.name]));
+      return result
+        .filter((task: { id?: unknown }) => Boolean(task?.id))
+        .map((task: any) => ({
+          ...task,
+          status: 2,
+          projectName: String(task.projectName ?? projectNames.get(String(task.projectId ?? "")) ?? "ورودی"),
+        })) as TickTickTask[];
+    } catch {
+      return null;
+    }
   }
 
   async tasksForDay(day: string): Promise<TickTickTask[]> {

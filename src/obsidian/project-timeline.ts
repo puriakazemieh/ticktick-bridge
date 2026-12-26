@@ -23,6 +23,7 @@ import type { TickTickTask, TickTickProject, SavedView, TaskFilterState } from "
 
 export type TimelineZoom = "day" | "week" | "month";
 export type TimelineColorMode = "project" | "tag" | "priority" | "uniform";
+export type TimelineRangePreset = "3m" | "6m" | "1y" | "all";
 
 export interface TimelineHost {
   app: any;
@@ -44,6 +45,7 @@ export interface TimelineHost {
 export class ProjectTimeline {
   private zoom: TimelineZoom = "day";
   private colorMode: TimelineColorMode = "project";
+  private rangePreset: TimelineRangePreset = "1y";
   private showBacklog = false;
   private filterState: TaskFilterState = {
     projects: [],
@@ -91,7 +93,7 @@ export class ProjectTimeline {
   private computeRenderSignature(tasks: TickTickTask[]): string {
     const tasksSig = tasks.map(t => `${t.id}:${t.status}:${t.startDate ?? ""}:${t.dueDate ?? ""}:${t.title ?? ""}:${t.priority ?? 0}`).join(";");
     const filterSig = JSON.stringify(this.filterState);
-    return `${tasksSig}|${filterSig}|${this.zoom}|${this.colorMode}|${this.showBacklog}|${this.windowStart ?? ""}|${this.windowEnd ?? ""}`;
+    return `${tasksSig}|${filterSig}|${this.zoom}|${this.colorMode}|${this.rangePreset}|${this.showBacklog}|${this.windowStart ?? ""}|${this.windowEnd ?? ""}`;
   }
 
   async render(force = false) {
@@ -134,8 +136,8 @@ export class ProjectTimeline {
       showCompleted: this.host.showCompleted()
     });
 
-    // Ensure focused window bounds around today for current zoom
-    this.ensureWindowBounds();
+    // Ensure focused window bounds around today for current range preset
+    this.ensureWindowBounds(partitioned.rangeTasks);
 
     // Row 2: Top Modes & Navigation Toolbar (Cleaned up: sync, backlog, and color removed)
     this.renderToolbar();
@@ -169,19 +171,33 @@ export class ProjectTimeline {
     void this.bulkActionBar.render();
   }
 
-  private ensureWindowBounds() {
+  private ensureWindowBounds(rangeItems: Array<{ task: TickTickTask; range: { start: string; end: string } }> = []) {
     if (this.windowStart && this.windowEnd) return;
     const today = todayInZone(this.host.timeZone);
-    if (this.zoom === "day") {
+    if (this.rangePreset === "3m") {
       this.windowStart = shiftCalendarDay(today, -14);
-      this.windowEnd = shiftCalendarDay(today, 45);
-    } else if (this.zoom === "week") {
-      this.windowStart = shiftCalendarDay(today, -28);
-      this.windowEnd = shiftCalendarDay(today, 84);
-    } else {
-      this.windowStart = shiftCalendarDay(today, -60);
-      this.windowEnd = shiftCalendarDay(today, 305);
+      this.windowEnd = shiftCalendarDay(today, 90);
+      return;
     }
+    if (this.rangePreset === "6m") {
+      this.windowStart = shiftCalendarDay(today, -30);
+      this.windowEnd = shiftCalendarDay(today, 180);
+      return;
+    }
+    if (this.rangePreset === "all") {
+      let minStart = shiftCalendarDay(today, -30);
+      let maxEnd = shiftCalendarDay(today, 365);
+      for (const item of rangeItems) {
+        if (item.range.start < minStart) minStart = item.range.start;
+        if (item.range.end > maxEnd) maxEnd = item.range.end;
+      }
+      this.windowStart = shiftCalendarDay(minStart, -7);
+      this.windowEnd = shiftCalendarDay(maxEnd, 14);
+      return;
+    }
+    // Default ("1y"): show at least one full year ahead
+    this.windowStart = shiftCalendarDay(today, -30);
+    this.windowEnd = shiftCalendarDay(today, 365);
   }
 
   private shiftWindow(direction: number) {
@@ -256,6 +272,44 @@ export class ProjectTimeline {
     if (this.windowStart && this.windowEnd) {
       titleDiv.setText(`${formatPersianDate(this.windowStart, this.host.timeZone)} تا ${formatPersianDate(this.windowEnd, this.host.timeZone)}`);
     }
+
+    // 3. Configurable Range Preset Selector
+    const rangeLabels: Record<TimelineRangePreset, string> = {
+      "3m": "بازه: ۳ ماه آینده",
+      "6m": "بازه: ۶ ماه آینده",
+      "1y": "بازه: ۱ سال آینده",
+      "all": "بازه: همهٔ تسک‌ها"
+    };
+    const rangeBtn = nav.createDiv({
+      cls: "ticktick-filter-select-wrapper",
+      attr: { role: "button", tabindex: "0", "aria-label": "انتخاب بازهٔ زمانی تایم‌لاین" }
+    });
+    setIcon(rangeBtn.createSpan({ cls: "ticktick-select-icon" }), "calendar-clock");
+    rangeBtn.createSpan({ cls: "ticktick-filter-select-label", text: rangeLabels[this.rangePreset] });
+    setIcon(rangeBtn.createSpan({ cls: "ticktick-select-chevron" }), "chevron-down");
+    rangeBtn.addEventListener("click", (event) => {
+      const menu = new Menu();
+      for (const [preset, label] of [
+        ["1y", "۱ سال آینده (پیش‌فرض)"],
+        ["all", "همهٔ تسک‌های بازه‌ای"],
+        ["6m", "۶ ماه آینده"],
+        ["3m", "۳ ماه آینده"]
+      ] as Array<[TimelineRangePreset, string]>) {
+        menu.addItem(item => {
+          item.setTitle(label)
+            .setChecked(this.rangePreset === preset)
+            .onClick(() => {
+              this.rangePreset = preset;
+              this.windowStart = null;
+              this.windowEnd = null;
+              this.savedScrollLeft = null;
+              this.hasInitialScrolled = false;
+              void this.render(true);
+            });
+        });
+      }
+      menu.showAtMouseEvent(event);
+    });
   }
 
   private renderFilterBar(projects: TickTickProject[], tasks: TickTickTask[], backlogCount: number) {

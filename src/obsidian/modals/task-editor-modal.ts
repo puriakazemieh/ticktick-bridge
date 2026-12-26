@@ -95,8 +95,13 @@ export class TaskEditorModal extends Modal {
     let description = taskDescription(this.initial);
     let projectId = String(this.initial.projectId ?? this.projects[0]?.id ?? "");
     let parentId: string | null = this.initial.parentId ? String(this.initial.parentId) : null;
-    let dueDate = toDateKey(String(this.initial.dueDate ?? ""), String(this.initial.timeZone ?? "Asia/Tehran")) ?? "";
+    const initialTimeZone = String(this.initial.timeZone ?? "Asia/Tehran");
+    const initialDueDate = toDateKey(String(this.initial.dueDate ?? ""), initialTimeZone) ?? "";
+    const initialStartDate = toDateKey(String(this.initial.startDate ?? ""), initialTimeZone) ?? "";
+    const wasMultiDayRange = Boolean(initialStartDate && initialDueDate && initialStartDate < initialDueDate);
+    let dueDate = initialDueDate;
     let reminderTime = reminderTimeFromTask(this.initial);
+    let repeatFlag: string | null = this.initial.repeatFlag ? String(this.initial.repeatFlag).trim() : null;
     let priority = typeof this.initial.priority === "number" ? this.initial.priority : 0;
 
     let titleInputEl: HTMLInputElement | null = null;
@@ -258,6 +263,186 @@ export class TaskEditorModal extends Modal {
     });
     timeInput.dir = "ltr";
     timeInput.addEventListener("input", () => { reminderTime = timeInput.value; });
+
+    // Recurrence (repeatFlag — RFC 5545 RRULE per TickTick Open API)
+    const repeatBox = fields.createDiv({ cls: "ticktick-form-group ticktick-repeat-group" });
+    const repeatLabel = repeatBox.createDiv({ cls: "ticktick-field-label" });
+    const rpIcon = repeatLabel.createSpan({ cls: "ticktick-field-icon" });
+    setIcon(rpIcon, "repeat-2");
+    repeatLabel.createSpan({ text: "تکرار تسک (RRULE)" });
+
+    const REPEAT_PRESETS: Array<{ id: string; label: string; value: string | null }> = [
+      { id: "none", label: "بدون تکرار", value: null },
+      { id: "daily", label: "هر روز", value: "RRULE:FREQ=DAILY;INTERVAL=1" },
+      { id: "weekly", label: "هر هفته", value: "RRULE:FREQ=WEEKLY;INTERVAL=1" },
+      { id: "workdays", label: "روزهای کاری (شنبه تا چهارشنبه)", value: "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SA,SU,MO,TU,WE" },
+      { id: "monthly", label: "هر ماه", value: "RRULE:FREQ=MONTHLY;INTERVAL=1" },
+      { id: "yearly", label: "هر سال", value: "RRULE:FREQ=YEARLY;INTERVAL=1" },
+      { id: "custom", label: "سفارشی...", value: "__custom__" },
+    ];
+
+    const WEEKDAYS: Array<{ code: string; label: string }> = [
+      { code: "SA", label: "شنبه" },
+      { code: "SU", label: "یکشنبه" },
+      { code: "MO", label: "دوشنبه" },
+      { code: "TU", label: "سه‌شنبه" },
+      { code: "WE", label: "چهارشنبه" },
+      { code: "TH", label: "پنج‌شنبه" },
+      { code: "FR", label: "جمعه" },
+    ];
+
+    type RRuleFreq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
+    let customFreq: RRuleFreq = "WEEKLY";
+    let customInterval = 1;
+    let customByDay = new Set<string>();
+    let selectedRepeatPreset = "none";
+
+    const parseExistingRepeatFlag = (raw: string | null) => {
+      if (!raw) return;
+      const upper = raw.toUpperCase();
+      const matchedPreset = REPEAT_PRESETS.find(p => p.value && p.value !== "__custom__" && p.value.toUpperCase() === upper);
+      if (matchedPreset) {
+        selectedRepeatPreset = matchedPreset.id;
+        return;
+      }
+      selectedRepeatPreset = "custom";
+      const freqMatch = upper.match(/FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/);
+      if (freqMatch) customFreq = freqMatch[1] as RRuleFreq;
+      const intervalMatch = upper.match(/INTERVAL=(\d+)/);
+      if (intervalMatch) customInterval = Math.max(1, Number.parseInt(intervalMatch[1], 10) || 1);
+      const byDayMatch = upper.match(/BYDAY=([A-Z,]+)/);
+      if (byDayMatch) {
+        customByDay = new Set(byDayMatch[1].split(",").map(d => d.trim()).filter(Boolean));
+      }
+    };
+    parseExistingRepeatFlag(repeatFlag);
+
+    const buildCustomRRule = (): string => {
+      const interval = Math.max(1, Math.floor(customInterval || 1));
+      const parts = [`FREQ=${customFreq}`, `INTERVAL=${interval}`];
+      if (customFreq === "WEEKLY" && customByDay.size > 0) {
+        const ordered = WEEKDAYS.map(w => w.code).filter(code => customByDay.has(code));
+        if (ordered.length > 0) parts.push(`BYDAY=${ordered.join(",")}`);
+      }
+      return `RRULE:${parts.join(";")}`;
+    };
+
+    const repeatTrigger = repeatBox.createEl("button", {
+      type: "button",
+      cls: "ticktick-select-trigger"
+    });
+    const repeatTriggerLabel = repeatTrigger.createSpan({ cls: "ticktick-select-trigger-label" });
+    const repeatChevron = repeatTrigger.createSpan({ cls: "ticktick-select-trigger-chevron" });
+    setIcon(repeatChevron, "chevron-down");
+
+    const customWrap = repeatBox.createDiv({ cls: "ticktick-habit-weekdays-picker ticktick-repeat-custom-panel" });
+
+    const renderRepeatUI = () => {
+      const freqLabels: Record<RRuleFreq, string> = {
+        DAILY: "روز",
+        WEEKLY: "هفته",
+        MONTHLY: "ماه",
+        YEARLY: "سال",
+      };
+      const preset = REPEAT_PRESETS.find(p => p.id === selectedRepeatPreset);
+      if (selectedRepeatPreset === "custom") {
+        repeatTriggerLabel.setText(
+          repeatFlag
+            ? `سفارشی: هر ${customInterval > 1 ? `${customInterval} ` : ""}${freqLabels[customFreq]}`
+            : "سفارشی..."
+        );
+      } else {
+        repeatTriggerLabel.setText(preset?.label ?? "بدون تکرار");
+      }
+
+      customWrap.empty();
+      if (selectedRepeatPreset !== "custom") {
+        customWrap.addClass("is-hidden");
+        return;
+      }
+      customWrap.removeClass("is-hidden");
+
+      const topRow = customWrap.createDiv({ cls: "ticktick-repeat-custom-row" });
+      topRow.createSpan({ cls: "ticktick-setting-label", text: "هر" });
+
+      const intervalInput = topRow.createEl("input", {
+        type: "number",
+        cls: "ticktick-repeat-interval-input",
+        attr: { min: "1", max: "365" },
+        value: String(customInterval)
+      });
+      intervalInput.addEventListener("input", () => {
+        const num = Number.parseInt(intervalInput.value, 10);
+        customInterval = Number.isNaN(num) || num < 1 ? 1 : num;
+        repeatFlag = buildCustomRRule();
+        previewEl.setText(repeatFlag);
+        repeatTriggerLabel.setText(`سفارشی: هر ${customInterval > 1 ? `${customInterval} ` : ""}${freqLabels[customFreq]}`);
+      });
+
+      const freqSelect = topRow.createEl("select", { cls: "dropdown ticktick-repeat-freq-select" });
+      for (const [val, label] of [
+        ["DAILY", "روز"],
+        ["WEEKLY", "هفته"],
+        ["MONTHLY", "ماه"],
+        ["YEARLY", "سال"],
+      ] as Array<[RRuleFreq, string]>) {
+        const opt = freqSelect.createEl("option", { value: val, text: label });
+        if (val === customFreq) opt.selected = true;
+      }
+      freqSelect.addEventListener("change", () => {
+        customFreq = freqSelect.value as RRuleFreq;
+        repeatFlag = buildCustomRRule();
+        renderRepeatUI();
+      });
+
+      if (customFreq === "WEEKLY") {
+        const weekdaysRow = customWrap.createDiv({ cls: "ticktick-habit-weekdays-row" });
+        for (const day of WEEKDAYS) {
+          const isSelected = customByDay.has(day.code);
+          const pill = weekdaysRow.createEl("button", {
+            cls: `ticktick-weekday-pill ${isSelected ? "is-selected" : ""}`,
+            text: day.label,
+            attr: { type: "button" }
+          });
+          pill.addEventListener("click", () => {
+            if (customByDay.has(day.code)) {
+              customByDay.delete(day.code);
+            } else {
+              customByDay.add(day.code);
+            }
+            repeatFlag = buildCustomRRule();
+            renderRepeatUI();
+          });
+        }
+      }
+
+      const previewEl = customWrap.createDiv({
+        cls: "ticktick-repeat-preview",
+        text: repeatFlag || buildCustomRRule()
+      });
+    };
+
+    repeatTrigger.addEventListener("click", (event) => {
+      event.preventDefault();
+      const menu = new Menu();
+      for (const preset of REPEAT_PRESETS) {
+        menu.addItem(item => item
+          .setTitle(preset.label)
+          .setChecked(selectedRepeatPreset === preset.id)
+          .onClick(() => {
+            selectedRepeatPreset = preset.id;
+            if (preset.id === "custom") {
+              repeatFlag = buildCustomRRule();
+            } else {
+              repeatFlag = preset.value;
+            }
+            renderRepeatUI();
+          }));
+      }
+      menu.showAtMouseEvent(event);
+    });
+
+    renderRepeatUI();
 
     // ─── 3. Priority Selector (Segmented Pill Bar) ───
     const priorityGroup = fields.createDiv({ cls: "ticktick-form-group" });
@@ -969,6 +1154,13 @@ export class TaskEditorModal extends Modal {
       description = descTextarea.value;
       if (!title.trim() || !projectId) return new Notice("لطفاً عنوان و پروژه تسک را مشخص کنید.");
       if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return new Notice("تاریخ باید به شکل YYYY-MM-DD باشد.");
+      const nextStartDate = !dueDate
+        ? null
+        : (dueDate !== initialDueDate && !wasMultiDayRange)
+          ? null
+          : (wasMultiDayRange && initialStartDate > dueDate)
+            ? null
+            : this.initial.startDate;
       this.finish({
         ...this.initial,
         title: title.trim(),
@@ -977,7 +1169,9 @@ export class TaskEditorModal extends Modal {
         columnId: columnId || null,
         parentId: parentId || null,
         dueDate,
+        startDate: nextStartDate,
         reminderTime,
+        repeatFlag: repeatFlag || null,
         priority,
         tags: selectedTags,
         tagNames: selectedTags

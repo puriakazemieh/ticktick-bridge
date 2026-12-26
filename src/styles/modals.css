@@ -1940,6 +1940,39 @@
   font-weight: 600;
 }
 
+.ticktick-repeat-custom-panel.is-hidden {
+  display: none !important;
+}
+
+.ticktick-repeat-custom-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.ticktick-repeat-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ticktick-repeat-interval-input {
+  width: 4.25rem;
+  text-align: center;
+  direction: ltr;
+}
+
+.ticktick-repeat-preview {
+  font-family: var(--font-monospace);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  direction: ltr;
+  text-align: left;
+  opacity: 0.85;
+}
+
 .ticktick-habit-color-picker {
   display: flex;
   align-items: center;

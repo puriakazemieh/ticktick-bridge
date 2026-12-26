@@ -65,7 +65,7 @@ export function computeAnnualHeatmapData(tasks = [], habitCheckins = {}, habits 
   // 1. Map completed tasks
   for (const t of tasks) {
     if (!t || Number(t.status ?? 0) === 0) continue; // Only completed tasks
-    const completedDay = toDateKey(t.completedTime || t.dueDate, t.timeZone || timeZone);
+    const completedDay = toDateKey(t.completedTime || t.dueDate, timeZone);
     if (completedDay && dayMap.has(completedDay)) {
       dayMap.get(completedDay).tasks.push(String(t.title ?? ""));
     }
@@ -79,7 +79,8 @@ export function computeAnnualHeatmapData(tasks = [], habitCheckins = {}, habits 
 
     for (const entry of checkinEntries) {
       if (!entry) continue;
-      const isCompleted = Number(entry.status ?? 0) === 2 || (Number(entry.value ?? 0) >= Number(entry.goal ?? 1));
+      const goal = Number(entry.goal ?? 1);
+      const isCompleted = Number(entry.status ?? 0) === 2 || (goal > 0 && Number(entry.value ?? 0) >= goal);
       if (!isCompleted) continue;
 
       const dayKey = normalizeHabitStamp(entry.stamp);

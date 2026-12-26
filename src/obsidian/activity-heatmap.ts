@@ -62,23 +62,11 @@ export class ActivityHeatmap {
     const title = titleGroup.createDiv({ cls: "ticktick-heatmap-title" });
     const iconSpan = title.createSpan();
     setIcon(iconSpan, "flame");
-    title.createSpan({ text: "هیت‌مپ فعالیت و پیوستگی سالانه (Activity Heatmap)" });
-
-    if (this.host.refresh) {
-      const refreshBtn = header.createEl("button", {
-        cls: "ticktick-matrix-btn",
-        text: "بروزرسانی"
-      });
-      refreshBtn.addEventListener("click", async () => {
-        refreshBtn.disabled = true;
-        try {
-          await this.host.refresh?.();
-          await this.render();
-        } finally {
-          refreshBtn.disabled = false;
-        }
-      });
-    }
+    title.createSpan({ text: "هیت‌مپ فعالیت و پیوستگی سالانه" });
+    titleGroup.createSpan({
+      cls: "ticktick-heatmap-subtitle",
+      text: `${formatPersianDate(data.rangeStart)} تا ${formatPersianDate(data.rangeEnd)}`
+    });
 
     // 2. Summary KPI Cards
     const kpiGrid = this.element.createDiv({ cls: "ticktick-heatmap-kpi-grid" });
@@ -108,7 +96,7 @@ export class ActivityHeatmap {
       const monthName = PERSIAN_MONTH_NAMES[m.monthCode] || m.monthCode;
       const monthPill = monthsRow.createSpan({ cls: "ticktick-heatmap-month-pill", text: monthName });
       // 15px per column (12px cell + 3px gap)
-      monthPill.style.right = `${m.colIndex * 15}px`;
+      monthPill.setCssStyles({ right: `${m.colIndex * 15}px` });
     }
 
     // Weeks Row (52 columns)
@@ -186,8 +174,10 @@ export class ActivityHeatmap {
     // Position tooltip near cursor
     const x = e.clientX + 10;
     const y = e.clientY + 10;
-    tooltip.style.left = `${Math.min(window.innerWidth - 250, x)}px`;
-    tooltip.style.top = `${Math.min(window.innerHeight - 150, y)}px`;
+    tooltip.setCssStyles({
+      left: `${Math.min(window.innerWidth - 250, x)}px`,
+      top: `${Math.min(window.innerHeight - 150, y)}px`
+    });
   }
 
   private removeTooltip() {
