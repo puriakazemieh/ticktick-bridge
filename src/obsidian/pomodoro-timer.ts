@@ -14,7 +14,8 @@ import {
   type DEFAULT_POMODORO_SETTINGS
 } from "../core/pomodoro-engine.js";
 import { cleanTaskTitle } from "./helpers";
-import type { TickTickTask } from "./types";
+import { toDateKey, todayInZone } from "../core/date.js";
+import type { TickTickTask, FocusSessionRecord } from "./types";
 
 export interface PomodoroHost {
   app: App;
@@ -23,6 +24,8 @@ export interface PomodoroHost {
   tasks: () => TickTickTask[];
   updateTask: (mutation: Partial<TickTickTask>) => Promise<any>;
   logPomodoroToDailyNote: (session: any) => Promise<boolean>;
+  onSessionRecorded?: (record: FocusSessionRecord) => Promise<void> | void;
+  getFocusHistory?: () => FocusSessionRecord[];
   onStateChanged?: (state: any) => void;
 }
 
@@ -142,7 +145,22 @@ export class PomodoroTimerService {
       }
     }
 
-    // 2. Auto-log into today's Jalali Daily Note
+    // 2. Persist session to Focus History stats
+    if (this.host.onSessionRecorded) {
+      try {
+        await this.host.onSessionRecorded({
+          id: crypto.randomUUID(),
+          taskId: session.task?.id ? String(session.task.id) : undefined,
+          taskTitle: session.task?.title ? String(session.task.title) : undefined,
+          durationMinutes: Number(session.durationMinutes ?? 25),
+          completedAt: String(session.completedAt ?? new Date().toISOString()),
+        });
+      } catch {
+        // non-blocking
+      }
+    }
+
+    // 3. Auto-log into today's Jalali Daily Note
     try {
       await this.host.logPomodoroToDailyNote(session);
     } catch (err) {
@@ -279,6 +297,34 @@ export class PomodoroModal extends Modal {
 
     const p50 = presets.createEl("button", { cls: "ticktick-pomodoro-preset-btn", text: "۵۰ / ۱۰ تمرکز عمیق" });
     p50.addEventListener("click", () => this.service.setPreset(50, 10));
+
+    // Focus Stats Strip (Today & 7-day history)
+    if (this.host.getFocusHistory) {
+      const history = this.host.getFocusHistory();
+      const todayKey = todayInZone(this.host.timeZone);
+      const weekAgoMs = Date.now() - 7 * 86400000;
+      let todaySessions = 0;
+      let todayMinutes = 0;
+      let weekSessions = 0;
+      let weekMinutes = 0;
+      for (const rec of history) {
+        const dKey = toDateKey(rec.completedAt, this.host.timeZone);
+        const ms = Date.parse(rec.completedAt);
+        const mins = Number(rec.durationMinutes ?? 0);
+        if (dKey === todayKey) {
+          todaySessions++;
+          todayMinutes += mins;
+        }
+        if (Number.isFinite(ms) && ms >= weekAgoMs) {
+          weekSessions++;
+          weekMinutes += mins;
+        }
+      }
+      const stats = root.createDiv({ cls: "ticktick-pomodoro-stats-bar" });
+      stats.createSpan({ text: `امروز: ${todaySessions} جلسه (${todayMinutes} دقیقه)` });
+      stats.createSpan({ text: `·` });
+      stats.createSpan({ text: `۷ روز اخیر: ${weekSessions} جلسه (${weekMinutes} دقیقه)` });
+    }
 
     this.updateView();
   }

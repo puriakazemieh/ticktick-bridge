@@ -61,6 +61,8 @@ import { TimeblockingPlannerView } from "./views/timeblocking-planner-view";
 import { TimeblockingPlanner } from "./timeblocking-planner";
 import { computeDayTimeSlots, findCurrentActiveBlock } from "../core/timeblocking.js";
 import { PomodoroTimerService, PomodoroModal } from "./pomodoro-timer";
+import { TaskTemplatesModal } from "./modals/task-templates-modal";
+import { CountdownModal } from "./modals/countdown-modal";
 import { formatPomodoroLogEntry, appendPomodoroLogToDailyNoteMarkdown } from "../core/pomodoro-engine.js";
 import { injectBriefingIntoDailyNote, computeMorningBriefing, formatMorningBriefingMarkdown } from "../core/morning-briefing.js";
 import { MorningBriefingModal } from "./modals/morning-briefing-modal";
@@ -217,6 +219,8 @@ export default class TickTickBridgePlugin extends Plugin {
     this.addCommand({ id: "open-today-habits", name: "عادت‌های امروز (Open today's habits)", callback: () => this.openHabitView() });
     this.addCommand({ id: "open-habit-editor", name: "افزودن عادت جدید (Add new habit)", callback: () => void this.openHabitEditor() });
     this.addCommand({ id: "open-pomodoro-timer", name: "تایمر تمرکز عمیق و پومودورو (Open Pomodoro timer)", callback: () => this.openPomodoroModal() });
+    this.addCommand({ id: "open-task-templates", name: "قالب‌های تسک (Open Task Templates)", callback: () => this.openTaskTemplatesModal() });
+    this.addCommand({ id: "open-countdowns", name: "شمارش معکوس رویدادها (Open Countdowns)", callback: () => this.openCountdownModal() });
     this.addCommand({ id: "open-ticktick-sync-center", name: "مرکز همگام‌سازی و تعارض‌ها (Open Sync Center)", callback: () => this.openControlPage("sync") });
     this.addCommand({ id: "preview-ticktick-notes", name: "پیش‌نمایش انتقال یادداشت‌ها (Preview Notes Import)", callback: () => this.openControlPage("notes") });
     this.addCommand({ id: "review-local-habits", name: "مرور و مایگریشن عادت‌های محلی (Review Local Habits)", callback: () => this.openLocalHabitReviewModal() });
@@ -252,6 +256,12 @@ export default class TickTickBridgePlugin extends Plugin {
       tasks: () => this.cache.tasks,
       updateTask: async (mutation) => this.updateTask(mutation),
       logPomodoroToDailyNote: async (session) => this.logPomodoroToDailyNote(session),
+      onSessionRecorded: async (record) => {
+        const current = Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [];
+        this.settings.focusHistory = [record, ...current].slice(0, 500);
+        await this.saveSettings();
+      },
+      getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
       onStateChanged: (st) => this.updatePomodoroStatusBar(st),
     });
     this.reminderService = new ReminderService(this);
@@ -1138,6 +1148,8 @@ export default class TickTickBridgePlugin extends Plugin {
         sectionName: sectionNames.get(habit.sectionId) ?? habit.sectionName ?? "بدون دسته"
       })),
       habitCheckins: checkins,
+      tagsMeta: this.cache.tagsMeta,
+      projectGroups: this.cache.projectGroups,
       pending: this.cache.pending,
       conflicts: this.cache.conflicts,
       rateLimitedUntil: 0,
@@ -2083,6 +2095,26 @@ export default class TickTickBridgePlugin extends Plugin {
   async webOpenTasks(): Promise<TickTickTask[] | null> {
     const document = await this.webRequest("batch/check/0");
     if (!document) return null;
+    if (Array.isArray(document.tags)) {
+      this.cache.tagsMeta = document.tags
+        .filter((t: any) => t && t.name)
+        .map((t: any) => ({
+          name: String(t.name),
+          label: t.label ? String(t.label) : undefined,
+          color: t.color ? String(t.color) : undefined,
+          parent: t.parent ? String(t.parent) : undefined,
+          sortOrder: typeof t.sortOrder === "number" ? t.sortOrder : undefined,
+        }));
+    }
+    if (Array.isArray(document.projectGroups)) {
+      this.cache.projectGroups = document.projectGroups
+        .filter((g: any) => g && g.id && g.name)
+        .map((g: any) => ({
+          id: String(g.id),
+          name: String(g.name),
+          sortOrder: typeof g.sortOrder === "number" ? g.sortOrder : undefined,
+        }));
+    }
     const profiles = Array.isArray(document.projectProfiles) ? document.projectProfiles : [];
     const projectNames = new Map(profiles.map((project: { id?: unknown; name?: unknown }) => [String(project.id ?? ""), String(project.name ?? "")]));
     if (!Array.isArray(document.syncTaskBean?.update)) return null;
@@ -2093,6 +2125,11 @@ export default class TickTickBridgePlugin extends Plugin {
         ...task,
         projectName: String(task.projectName ?? projectNames.get(String(task.projectId ?? "")) ?? "ورودی"),
       }));
+  }
+
+  /** Reads optional Pomodoro focus distribution statistics from TickTick web API v2. */
+  async webFocusStats(): Promise<any | null> {
+    return this.webRequest("pomodoro/statistics/dist");
   }
 
   async webCompletedTasks(days = 90, limit = 200): Promise<TickTickTask[] | null> {
@@ -2215,8 +2252,36 @@ export default class TickTickBridgePlugin extends Plugin {
       tasks: () => this.cache.tasks,
       updateTask: async (mutation: Partial<TickTickTask>) => this.updateTask(mutation),
       logPomodoroToDailyNote: async (session: any) => this.logPomodoroToDailyNote(session),
+      getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
     };
     new PomodoroModal(this.app, this.pomodoroService, host).open();
+  }
+
+  openTaskTemplatesModal() {
+    new TaskTemplatesModal(
+      this.app,
+      () => Array.isArray(this.settings.taskTemplates) ? this.settings.taskTemplates : [],
+      async (next) => {
+        this.settings.taskTemplates = next;
+        await this.saveSettings();
+      },
+      () => this.cache.projects,
+      async (draft) => {
+        await this.createTaskFromSurface(draft);
+      }
+    ).open();
+  }
+
+  openCountdownModal() {
+    new CountdownModal(
+      this.app,
+      this.settings.timeZone,
+      () => Array.isArray(this.settings.countdowns) ? this.settings.countdowns : [],
+      async (next) => {
+        this.settings.countdowns = next;
+        await this.saveSettings();
+      }
+    ).open();
   }
 
   updatePomodoroStatusBar(state: any) {

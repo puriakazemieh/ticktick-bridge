@@ -44,6 +44,50 @@ export interface BridgeSettings {
   maxBackupCount?: number;
   eisenhowerQuadrants?: Partial<Record<"q1" | "q2" | "q3" | "q4", EisenhowerQuadrantConfig>>;
   enabledWorkspaceTabs?: Partial<Record<"board" | "planner" | "matrix" | "timeline" | "review" | "heatmap", boolean>>;
+  taskTemplates?: TaskTemplate[];
+  focusHistory?: FocusSessionRecord[];
+  countdowns?: CountdownItem[];
+}
+
+export interface TickTickTagMeta {
+  name: string;
+  label?: string;
+  color?: string;
+  parent?: string;
+  sortOrder?: number;
+}
+
+export interface TickTickProjectGroup {
+  id: string;
+  name: string;
+  sortOrder?: number;
+}
+
+export interface TaskTemplate {
+  id: string;
+  name: string;
+  title: string;
+  desc?: string;
+  projectId?: string;
+  priority?: number;
+  tags?: string[];
+  repeatFlag?: string | null;
+}
+
+export interface FocusSessionRecord {
+  id: string;
+  taskId?: string;
+  taskTitle?: string;
+  durationMinutes: number;
+  completedAt: string;
+}
+
+export interface CountdownItem {
+  id: string;
+  title: string;
+  targetDate: string;
+  note?: string;
+  color?: string;
 }
 
 export interface EisenhowerQuadrantConfig {
@@ -82,6 +126,8 @@ export type BridgeCache = {
   projectBoards: Record<string, ProjectBoardData>;
   habits: TickTickHabit[];
   habitCheckins: Record<string, CachedHabitCheckin[]>;
+  tagsMeta?: TickTickTagMeta[];
+  projectGroups?: TickTickProjectGroup[];
   pending: PendingMutation[];
   conflicts: PendingMutation[];
   rateLimitedUntil: number;

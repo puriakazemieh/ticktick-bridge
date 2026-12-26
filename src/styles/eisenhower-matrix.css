@@ -376,6 +376,80 @@
   padding: 0.2rem 0;
 }
 
+.ticktick-template-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.ticktick-template-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ticktick-template-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-normal);
+}
+
+.ticktick-template-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ticktick-template-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ticktick-countdown-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+  color: var(--interactive-accent);
+  white-space: nowrap;
+}
+
+.ticktick-countdown-badge.is-today {
+  background: color-mix(in srgb, var(--tb-palette-mint, #10b981) 20%, transparent);
+  color: var(--tb-palette-mint, #10b981);
+}
+
+.ticktick-countdown-badge.is-past {
+  background: var(--background-modifier-border);
+  color: var(--text-muted);
+}
+
+.ticktick-pomodoro-stats-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+}
+
 /* Task List */
 .ticktick-matrix-task-list {
   flex: 1;

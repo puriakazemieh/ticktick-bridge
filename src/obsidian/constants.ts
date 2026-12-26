@@ -49,4 +49,7 @@ export const DEFAULT_SETTINGS: BridgeSettings = {
     review: true,
     heatmap: true,
   },
+  taskTemplates: [],
+  focusHistory: [],
+  countdowns: [],
 };
