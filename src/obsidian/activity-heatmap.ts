@@ -1,13 +1,14 @@
 import { setIcon } from "obsidian";
 import { computeAnnualHeatmapData } from "../core/activity-heatmap.js";
-import { todayInZone } from "../core/date.js";
+import { todayInZone, toDateKey } from "../core/date.js";
 import { formatPersianDate } from "../core/persian-date.js";
-import type { TickTickTask, TickTickHabit, CachedHabitCheckin } from "./types";
+import type { TickTickTask, TickTickHabit, CachedHabitCheckin, FocusSessionRecord } from "./types";
 
 export interface ActivityHeatmapHost {
   tasks: () => TickTickTask[];
   habits: () => TickTickHabit[];
   habitCheckins: () => Record<string, CachedHabitCheckin[]>;
+  focusHistory?: () => FocusSessionRecord[];
   timeZone: string;
   refresh?: () => Promise<void>;
 }
@@ -56,6 +57,20 @@ export class ActivityHeatmap {
       timeZone: this.host.timeZone
     });
 
+    const focusHistory = this.host.focusHistory ? this.host.focusHistory() : [];
+    const focusByDay = new Map<string, { sessions: number; minutes: number }>();
+    let totalFocusMinutes = 0;
+    let totalFocusSessions = 0;
+    for (const rec of focusHistory) {
+      const key = toDateKey(rec.completedAt, this.host.timeZone);
+      if (!key) continue;
+      const mins = Number(rec.durationMinutes ?? 0);
+      totalFocusSessions++;
+      totalFocusMinutes += mins;
+      const prev = focusByDay.get(key) ?? { sessions: 0, minutes: 0 };
+      focusByDay.set(key, { sessions: prev.sessions + 1, minutes: prev.minutes + mins });
+    }
+
     // 1. Header Toolbar
     const header = this.element.createDiv({ cls: "ticktick-heatmap-header" });
     const titleGroup = header.createDiv({ cls: "ticktick-heatmap-title-group" });
@@ -75,6 +90,7 @@ export class ActivityHeatmap {
     this.renderKpi(kpiGrid, "🏆 بهترین رکورد", `${data.summary.longestStreak} روز`);
     this.renderKpi(kpiGrid, "✅ تسک‌های تکمیل‌شده", String(data.summary.totalTasksCompleted));
     this.renderKpi(kpiGrid, "💎 عادت‌های ثبت‌شده", String(data.summary.totalHabitsCompleted));
+    this.renderKpi(kpiGrid, "⏱️ تمرکز پومودورو", `${totalFocusMinutes} دقیقه (${totalFocusSessions})`);
     this.renderKpi(kpiGrid, "🎯 کل فعالیت‌ها", String(data.summary.totalActivities));
 
     // 3. Matrix Card
@@ -114,7 +130,7 @@ export class ActivityHeatmap {
         cell.dataset.jalali = day.jalaliKey;
 
         cell.addEventListener("mouseenter", e => {
-          this.showTooltip(e, day);
+          this.showTooltip(e, day, focusByDay.get(day.dateKey));
         });
 
         cell.addEventListener("mouseleave", () => {
@@ -139,7 +155,7 @@ export class ActivityHeatmap {
     card.createDiv({ cls: "ticktick-heatmap-kpi-label", text: label });
   }
 
-  private showTooltip(e: MouseEvent, day: any) {
+  private showTooltip(e: MouseEvent, day: any, focusInfo?: { sessions: number; minutes: number }) {
     this.removeTooltip();
 
     const tooltip = document.body.createDiv({ cls: "ticktick-heatmap-tooltip" });
@@ -150,12 +166,13 @@ export class ActivityHeatmap {
 
     if (day.isFuture) {
       tooltip.createDiv({ text: "روز آینده" });
-    } else if (day.score === 0) {
+    } else if (day.score === 0 && !focusInfo) {
       tooltip.createDiv({ text: "بدون فعالیت ثبت‌شده" });
     } else {
+      const focusPart = focusInfo ? `، ${focusInfo.minutes} دقیقه تمرکز` : "";
       tooltip.createDiv({
         cls: "ticktick-heatmap-tooltip-score",
-        text: `${day.score} فعالیت (${day.tasks.length} تسک، ${day.habits.length} عادت)`
+        text: `${day.score} فعالیت (${day.tasks.length} تسک، ${day.habits.length} عادت${focusPart})`
       });
 
       const list = tooltip.createDiv({ cls: "ticktick-heatmap-tooltip-list" });

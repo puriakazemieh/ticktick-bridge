@@ -19,7 +19,7 @@ import { matchesTaskFilter } from "../core/task-filter.js";
 import { formatTaskEstimate } from "../core/task-hierarchy.js";
 import { cleanTaskTitle, resolveHabitGoal } from "./helpers";
 import { renderTaskCard } from "./components/task-card-element";
-import type { TickTickTask, TickTickProject, TickTickHabit, CachedHabitCheckin, ProjectBoardData, HabitHistoryEntry, SavedView, TaskFilterState, TaskDraft } from "./types";
+import type { TickTickTask, TickTickProject, TickTickHabit, CachedHabitCheckin, ProjectBoardData, HabitHistoryEntry, SavedView, TaskFilterState, TaskDraft, TickTickTagMeta } from "./types";
 
 const HABIT_BOARD_VIEW_ID = "ticktick:view:habits";
 
@@ -37,6 +37,7 @@ function habitGlyph(habit: Partial<TickTickHabit>) {
 export type ProjectBoardHost = {
   app: App;
   projects: () => Promise<TickTickProject[]>;
+  tagsMeta?: () => TickTickTagMeta[];
   createProject: (project: Partial<TickTickProject>) => Promise<TickTickProject>;
   updateProject: (project: Partial<TickTickProject>) => Promise<unknown>;
   deleteProject: (projectId: string) => Promise<unknown>;
@@ -1060,15 +1061,23 @@ export class ProjectBoard {
     });
 
     if (!this.collapsed.has("virtual-tags")) {
+      const tagMetaMap = new Map(
+        (this.host.tagsMeta ? this.host.tagsMeta() : []).map(m => [m.name.toLowerCase(), m])
+      );
       for (const tag of virtual.tags) {
+        const meta = tagMetaMap.get(String(tag.name).toLowerCase());
+        const isNested = Boolean(meta?.parent);
         const row = railBody.createDiv({
-          cls: `ticktick-project-row ticktick-tag-view-row ${this.selected === tag.id ? "is-selected" : ""}`,
+          cls: `ticktick-project-row ticktick-tag-view-row ${isNested ? "is-nested-tag" : ""} ${this.selected === tag.id ? "is-selected" : ""}`,
           attr: { role: "button", tabindex: "0", "aria-label": `برچسب ${tag.name}، ${tag.count} تسک باز` }
         });
         const lead = row.createDiv({ cls: "ticktick-project-row-lead" });
         const tagIcon = lead.createSpan({ cls: "ticktick-project-row-icon" });
         setIcon(tagIcon, "tag");
-        lead.createSpan({ cls: "ticktick-project-name", text: `#${tag.name}` });
+        if (meta?.color) {
+          tagIcon.setCssStyles({ color: meta.color });
+        }
+        lead.createSpan({ cls: "ticktick-project-name", text: `#${meta?.label || tag.name}` });
 
         const trailing = row.createDiv({ cls: "ticktick-project-row-trailing" });
         trailing.createSpan({ cls: "ticktick-project-count", text: String(tag.count) });

@@ -804,7 +804,7 @@ __export(main_exports, {
   default: () => TickTickBridgePlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian49 = require("obsidian");
+var import_obsidian50 = require("obsidian");
 init_date();
 
 // src/core/ticktick-client.js
@@ -2855,7 +2855,7 @@ function insertMarkdownLinePrefix(textarea, prefix) {
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
 }
 var TaskEditorModal = class extends import_obsidian5.Modal {
-  constructor(app, projects, initial, existingTags = [], availableTasks = [], onCreateSubtask, getProjectColumns, subtaskActions) {
+  constructor(app, projects, initial, existingTags = [], availableTasks = [], onCreateSubtask, getProjectColumns, subtaskActions, onSaveAsTemplate) {
     super(app);
     this.projects = projects;
     this.initial = initial;
@@ -2864,6 +2864,7 @@ var TaskEditorModal = class extends import_obsidian5.Modal {
     this.onCreateSubtask = onCreateSubtask;
     this.getProjectColumns = getProjectColumns;
     this.subtaskActions = subtaskActions;
+    this.onSaveAsTemplate = onSaveAsTemplate;
   }
   resolveResult;
   result = new Promise((resolve) => this.resolveResult = resolve);
@@ -3830,6 +3831,27 @@ ${indent}${nextNum}. `;
       attr: { type: "button" }
     });
     cancelBtn.addEventListener("click", () => this.finish(null));
+    if (this.onSaveAsTemplate) {
+      const tplBtn = actions.createEl("button", {
+        cls: "ticktick-action-btn",
+        text: "\u0630\u062E\u06CC\u0631\u0647 \u0628\u0647\u200C\u0639\u0646\u0648\u0627\u0646 \u0642\u0627\u0644\u0628",
+        attr: { type: "button" }
+      });
+      tplBtn.addEventListener("click", async () => {
+        description = descTextarea.value;
+        const tplTitle = title.trim();
+        if (!tplTitle) return new import_obsidian5.Notice("\u0627\u0628\u062A\u062F\u0627 \u0639\u0646\u0648\u0627\u0646 \u062A\u0633\u06A9 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.");
+        await this.onSaveAsTemplate?.({
+          title: tplTitle,
+          desc: description.trim(),
+          projectId,
+          priority,
+          tags: [...selectedTags],
+          repeatFlag: repeatFlag || null
+        });
+        new import_obsidian5.Notice(`\u0642\u0627\u0644\u0628 \xAB${tplTitle}\xBB \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.`);
+      });
+    }
     const saveBtn = actions.createEl("button", {
       cls: "ticktick-action-btn mod-cta mod-save",
       attr: { type: "button" }
@@ -3901,9 +3923,9 @@ var DeleteConfirmationModal = class extends import_obsidian5.Modal {
     return this.result;
   }
 };
-function openTaskEditor(app, projects, initial, existingTags = [], availableTasks = [], onCreateSubtask, getProjectColumns, subtaskActions) {
+function openTaskEditor(app, projects, initial, existingTags = [], availableTasks = [], onCreateSubtask, getProjectColumns, subtaskActions, onSaveAsTemplate) {
   const allProjects = [{ id: "inbox", name: "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC" }, ...projects.filter((p) => p.id !== "inbox")];
-  return new TaskEditorModal(app, allProjects, initial, existingTags, availableTasks, onCreateSubtask, getProjectColumns, subtaskActions).openAndWait();
+  return new TaskEditorModal(app, allProjects, initial, existingTags, availableTasks, onCreateSubtask, getProjectColumns, subtaskActions, onSaveAsTemplate).openAndWait();
 }
 function confirmDelete(app, title) {
   return new DeleteConfirmationModal(app, title).openAndWait();
@@ -9375,15 +9397,23 @@ var ProjectBoard = class {
       }).open();
     });
     if (!this.collapsed.has("virtual-tags")) {
+      const tagMetaMap = new Map(
+        (this.host.tagsMeta ? this.host.tagsMeta() : []).map((m) => [m.name.toLowerCase(), m])
+      );
       for (const tag of virtual.tags) {
+        const meta = tagMetaMap.get(String(tag.name).toLowerCase());
+        const isNested = Boolean(meta?.parent);
         const row = railBody.createDiv({
-          cls: `ticktick-project-row ticktick-tag-view-row ${this.selected === tag.id ? "is-selected" : ""}`,
+          cls: `ticktick-project-row ticktick-tag-view-row ${isNested ? "is-nested-tag" : ""} ${this.selected === tag.id ? "is-selected" : ""}`,
           attr: { role: "button", tabindex: "0", "aria-label": `\u0628\u0631\u0686\u0633\u0628 ${tag.name}\u060C ${tag.count} \u062A\u0633\u06A9 \u0628\u0627\u0632` }
         });
         const lead = row.createDiv({ cls: "ticktick-project-row-lead" });
         const tagIcon = lead.createSpan({ cls: "ticktick-project-row-icon" });
         (0, import_obsidian16.setIcon)(tagIcon, "tag");
-        lead.createSpan({ cls: "ticktick-project-name", text: `#${tag.name}` });
+        if (meta?.color) {
+          tagIcon.setCssStyles({ color: meta.color });
+        }
+        lead.createSpan({ cls: "ticktick-project-name", text: `#${meta?.label || tag.name}` });
         const trailing = row.createDiv({ cls: "ticktick-project-row-trailing" });
         trailing.createSpan({ cls: "ticktick-project-count", text: String(tag.count) });
         row.addEventListener("click", () => {
@@ -11492,7 +11522,8 @@ var DEFAULT_SETTINGS = {
   },
   taskTemplates: [],
   focusHistory: [],
-  countdowns: []
+  countdowns: [],
+  stickyNotes: []
 };
 
 // src/obsidian/modals/habit-editor-modal.ts
@@ -12387,6 +12418,24 @@ var WorkspaceHeader = class {
       e.preventDefault();
       this.options.plugin.openQuickCaptureModal();
     });
+    const templatesBtn = actions.createEl("button", {
+      cls: "tb-btn-icon ticktick-workspace-tool-btn",
+      attr: { type: "button", "aria-label": "\u0642\u0627\u0644\u0628\u200C\u0647\u0627\u06CC \u062A\u0633\u06A9", title: "\u0642\u0627\u0644\u0628\u200C\u0647\u0627\u06CC \u062A\u0633\u06A9 (Task Templates)" }
+    });
+    (0, import_obsidian24.setIcon)(templatesBtn.createSpan({ cls: "ticktick-btn-icon" }), "layout-template");
+    templatesBtn.addEventListener("click", () => this.options.plugin.openTaskTemplatesModal());
+    const countdownBtn = actions.createEl("button", {
+      cls: "tb-btn-icon ticktick-workspace-tool-btn",
+      attr: { type: "button", "aria-label": "\u0634\u0645\u0627\u0631\u0634 \u0645\u0639\u06A9\u0648\u0633 \u0631\u0648\u06CC\u062F\u0627\u062F\u0647\u0627", title: "\u0634\u0645\u0627\u0631\u0634 \u0645\u0639\u06A9\u0648\u0633 \u0631\u0648\u06CC\u062F\u0627\u062F\u0647\u0627 (Countdown)" }
+    });
+    (0, import_obsidian24.setIcon)(countdownBtn.createSpan({ cls: "ticktick-btn-icon" }), "hourglass");
+    countdownBtn.addEventListener("click", () => this.options.plugin.openCountdownModal());
+    const stickyBtn = actions.createEl("button", {
+      cls: "tb-btn-icon ticktick-workspace-tool-btn",
+      attr: { type: "button", "aria-label": "\u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627\u06CC \u0633\u0631\u06CC\u0639", title: "\u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627\u06CC \u0633\u0631\u06CC\u0639 (Sticky Notes)" }
+    });
+    (0, import_obsidian24.setIcon)(stickyBtn.createSpan({ cls: "ticktick-btn-icon" }), "sticky-note");
+    stickyBtn.addEventListener("click", () => this.options.plugin.openStickyNotesModal());
     const briefingBtn = actions.createEl("button", {
       cls: "tb-btn-icon ticktick-workspace-briefing-btn",
       attr: { type: "button", "aria-label": "\u0628\u0631\u06CC\u0641\u06CC\u0646\u06AF \u0635\u0628\u062D\u06AF\u0627\u0647\u06CC \u0648 \u0627\u0647\u062F\u0627\u0641 \u0631\u0648\u0632\u0627\u0646\u0647", title: "\u0628\u0631\u06CC\u0641\u06CC\u0646\u06AF \u0635\u0628\u062D\u06AF\u0627\u0647\u06CC \u0648 \u0627\u0647\u062F\u0627\u0641 \u0631\u0648\u0632\u0627\u0646\u0647" }
@@ -14780,6 +14829,7 @@ ${cleanEntry}
 
 // src/obsidian/pomodoro-timer.ts
 init_date();
+init_calendar_range();
 var PomodoroTimerService = class {
   constructor(host) {
     this.host = host;
@@ -15010,6 +15060,41 @@ var PomodoroModal = class extends import_obsidian35.Modal {
       stats.createSpan({ text: `\u0627\u0645\u0631\u0648\u0632: ${todaySessions} \u062C\u0644\u0633\u0647 (${todayMinutes} \u062F\u0642\u06CC\u0642\u0647)` });
       stats.createSpan({ text: `\xB7` });
       stats.createSpan({ text: `\u06F7 \u0631\u0648\u0632 \u0627\u062E\u06CC\u0631: ${weekSessions} \u062C\u0644\u0633\u0647 (${weekMinutes} \u062F\u0642\u06CC\u0642\u0647)` });
+      const dayKeys = Array.from({ length: 7 }, (_, i) => shiftCalendarDay(todayKey, i - 6));
+      const minutesByDay = /* @__PURE__ */ new Map();
+      for (const rec of history) {
+        const key = toDateKey(rec.completedAt, this.host.timeZone);
+        if (key) minutesByDay.set(key, (minutesByDay.get(key) ?? 0) + Number(rec.durationMinutes ?? 0));
+      }
+      const maxMin = Math.max(25, ...dayKeys.map((k) => minutesByDay.get(k) ?? 0));
+      const chart = root.createDiv({ cls: "ticktick-focus-chart" });
+      for (const k of dayKeys) {
+        const mins = minutesByDay.get(k) ?? 0;
+        const barCol = chart.createDiv({ cls: "ticktick-focus-bar-col", attr: { title: `${k}: ${mins} \u062F\u0642\u06CC\u0642\u0647` } });
+        const bar = barCol.createDiv({ cls: `ticktick-focus-bar ${mins > 0 ? "is-active" : ""}` });
+        bar.setCssStyles({ height: `${Math.max(4, Math.round(mins / maxMin * 100))}%` });
+        barCol.createSpan({ cls: "ticktick-focus-bar-label", text: k.slice(8, 10) });
+      }
+      if (this.host.fetchWebFocusStats) {
+        const webRow = root.createDiv({ cls: "ticktick-focus-web-row" });
+        const webBtn = webRow.createEl("button", { cls: "ticktick-pomodoro-btn-subtle", text: "\u062F\u0631\u06CC\u0627\u0641\u062A \u0622\u0645\u0627\u0631 \u0648\u0628 TickTick" });
+        const webStatus = webRow.createSpan({ cls: "ticktick-focus-web-status" });
+        webBtn.addEventListener("click", async () => {
+          webBtn.disabled = true;
+          try {
+            const res = await this.host.fetchWebFocusStats?.();
+            if (!res) {
+              webStatus.setText("\u0646\u0634\u0633\u062A \u0648\u0628 \u0645\u062A\u0635\u0644 \u0646\u06CC\u0633\u062A.");
+              return;
+            }
+            const todayDur = Number(res?.todayPomoDuration ?? res?.today?.pomoDuration ?? 0);
+            const totalDur = Number(res?.totalPomoDuration ?? res?.total?.pomoDuration ?? 0);
+            webStatus.setText(totalDur > 0 || todayDur > 0 ? `\u0648\u0628 \u2014 \u0627\u0645\u0631\u0648\u0632: ${todayDur} \u062F\u0642 | \u06A9\u0644: ${totalDur} \u062F\u0642` : "\u062F\u0627\u062F\u0647\u0654 \u0622\u0645\u0627\u0631 \u0648\u0628 \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F.");
+          } finally {
+            webBtn.disabled = false;
+          }
+        });
+      }
     }
     this.updateView();
   }
@@ -15302,6 +15387,82 @@ var CountdownModal = class extends import_obsidian37.Modal {
   }
 };
 
+// src/obsidian/modals/sticky-notes-modal.ts
+var import_obsidian38 = require("obsidian");
+var StickyNotesModal = class extends import_obsidian38.Modal {
+  constructor(app, notes, saveNotes, onConvertToTask) {
+    super(app);
+    this.notes = notes;
+    this.saveNotes = saveNotes;
+    this.onConvertToTask = onConvertToTask;
+  }
+  onOpen() {
+    this.modalEl.addClass("ticktick-modal", "ticktick-quadrant-config-modal");
+    this.titleEl.setText("\u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627\u06CC \u0633\u0631\u06CC\u0639 (Sticky Notes)");
+    this.render();
+  }
+  render() {
+    this.contentEl.empty();
+    const scrollBody = this.contentEl.createDiv({ cls: "ticktick-quadrant-config-scroll" });
+    const wrap = scrollBody.createDiv({ cls: "ticktick-quadrant-config-form" });
+    const newNoteInput = wrap.createEl("textarea", {
+      cls: "ticktick-sticky-input",
+      attr: { rows: "3", placeholder: "\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0633\u0631\u06CC\u0639 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F..." }
+    });
+    newNoteInput.dir = "rtl";
+    const addRow = wrap.createDiv({ cls: "ticktick-template-actions" });
+    const addBtn = addRow.createEl("button", { cls: "mod-cta", text: "\u0627\u0641\u0632\u0648\u062F\u0646 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A" });
+    addBtn.addEventListener("click", async () => {
+      const text = newNoteInput.value.trim();
+      if (!text) return;
+      const next = [
+        { id: crypto.randomUUID(), text, updatedAt: (/* @__PURE__ */ new Date()).toISOString() },
+        ...this.notes()
+      ];
+      await this.saveNotes(next);
+      this.render();
+    });
+    const list = this.notes();
+    if (list.length === 0) {
+      wrap.createDiv({ cls: "ticktick-matrix-empty", text: "\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0633\u0631\u06CC\u0639\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A." });
+    } else {
+      for (const note of list) {
+        const card = wrap.createDiv({ cls: "ticktick-sticky-card" });
+        const textEl = card.createEl("div", { cls: "ticktick-sticky-text", text: note.text });
+        textEl.dir = "rtl";
+        const btns = card.createDiv({ cls: "ticktick-template-actions" });
+        if (this.onConvertToTask) {
+          const toTaskBtn = btns.createEl("button", {
+            cls: "tb-btn-icon",
+            attr: { "aria-label": "\u062A\u0628\u062F\u06CC\u0644 \u0628\u0647 \u062A\u0633\u06A9", title: "\u062A\u0628\u062F\u06CC\u0644 \u0628\u0647 \u062A\u0633\u06A9" }
+          });
+          (0, import_obsidian38.setIcon)(toTaskBtn, "check-square");
+          toTaskBtn.addEventListener("click", async () => {
+            this.close();
+            await this.onConvertToTask?.(note.text);
+          });
+        }
+        const delBtn = btns.createEl("button", {
+          cls: "tb-btn-icon",
+          attr: { "aria-label": "\u062D\u0630\u0641 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A", title: "\u062D\u0630\u0641 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A" }
+        });
+        (0, import_obsidian38.setIcon)(delBtn, "trash-2");
+        delBtn.addEventListener("click", async () => {
+          const next = this.notes().filter((n) => n.id !== note.id);
+          await this.saveNotes(next);
+          new import_obsidian38.Notice("\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u062D\u0630\u0641 \u0634\u062F.");
+          this.render();
+        });
+      }
+    }
+    const actions = this.contentEl.createDiv({ cls: "modal-button-container ticktick-modal-actions-bar ticktick-quadrant-config-actions" });
+    actions.createEl("button", { text: "\u0628\u0633\u062A\u0646" }).addEventListener("click", () => this.close());
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+
 // src/core/morning-briefing.js
 init_date();
 var PERSIAN_QUOTES = [
@@ -15436,9 +15597,9 @@ function injectBriefingIntoDailyNote(existingMarkdown, briefingMarkdown, targetH
 }
 
 // src/obsidian/modals/morning-briefing-modal.ts
-var import_obsidian38 = require("obsidian");
+var import_obsidian39 = require("obsidian");
 init_date();
-var MorningBriefingModal = class extends import_obsidian38.Modal {
+var MorningBriefingModal = class extends import_obsidian39.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -15482,6 +15643,22 @@ var MorningBriefingModal = class extends import_obsidian38.Modal {
     createKpi("\u0639\u0627\u062F\u062A\u200C\u0647\u0627\u06CC \u0627\u0645\u0631\u0648\u0632", todayHabits.length, "purple");
     createKpi("\u0645\u0648\u0641\u0642\u06CC\u062A\u200C\u0647\u0627\u06CC \u062F\u06CC\u0631\u0648\u0632", briefing.yesterdayCompletedCount, "emerald");
     const bodyEl = contentEl.createDiv({ cls: "briefing-sections-body" });
+    const countdowns = (Array.isArray(this.plugin.settings.countdowns) ? this.plugin.settings.countdowns : []).map((item) => ({ item, diff: daysBetween(today, item.targetDate) })).filter((entry) => entry.diff >= 0 && entry.diff <= 30).sort((a, b) => a.diff - b.diff);
+    if (countdowns.length > 0) {
+      const cdSec = bodyEl.createDiv({ cls: "briefing-section" });
+      const cdHeader = cdSec.createDiv({ cls: "section-header" });
+      cdHeader.createEl("h3", { text: `\u23F3 \u0634\u0645\u0627\u0631\u0634 \u0645\u0639\u06A9\u0648\u0633 \u0631\u0648\u06CC\u062F\u0627\u062F\u0647\u0627\u06CC \u0646\u0632\u062F\u06CC\u06A9 (${countdowns.length})` });
+      for (const { item, diff } of countdowns) {
+        const row = cdSec.createDiv({ cls: "ticktick-template-card" });
+        const info = row.createDiv({ cls: "ticktick-template-info" });
+        info.createDiv({ cls: "ticktick-template-name", text: item.title });
+        info.createDiv({ cls: "ticktick-template-meta", text: formatPersianDate(item.targetDate) });
+        row.createSpan({
+          cls: `ticktick-countdown-badge ${diff === 0 ? "is-today" : ""}`,
+          text: diff === 0 ? "\u0627\u0645\u0631\u0648\u0632!" : `${diff} \u0631\u0648\u0632 \u0645\u0627\u0646\u062F\u0647`
+        });
+      }
+    }
     if (overdueTasks.length > 0) {
       const overdueSec = bodyEl.createDiv({ cls: "briefing-section section-overdue" });
       const secHeader = overdueSec.createDiv({ cls: "section-header" });
@@ -15496,10 +15673,10 @@ var MorningBriefingModal = class extends import_obsidian38.Modal {
         try {
           const taskIds = overdueTasks.map((t) => String(t.id));
           await this.plugin.executeBulkOperation(taskIds, "schedule", { dueDate: today });
-          new import_obsidian38.Notice(`${taskIds.length} \u062A\u0633\u06A9 \u0645\u0639\u0648\u0642\u0647 \u0628\u0647 \u0627\u0645\u0631\u0648\u0632 \u0645\u0646\u062A\u0642\u0644 \u0634\u062F\u0646\u062F.`);
+          new import_obsidian39.Notice(`${taskIds.length} \u062A\u0633\u06A9 \u0645\u0639\u0648\u0642\u0647 \u0628\u0647 \u0627\u0645\u0631\u0648\u0632 \u0645\u0646\u062A\u0642\u0644 \u0634\u062F\u0646\u062F.`);
           this.render();
         } catch (err) {
-          new import_obsidian38.Notice(`\u062E\u0637\u0627: ${err.message}`);
+          new import_obsidian39.Notice(`\u062E\u0637\u0627: ${err.message}`);
           reschedBtn.disabled = false;
           reschedBtn.setText("\u26A1 \u0627\u0646\u062A\u0642\u0627\u0644 \u0647\u0645\u0647 \u0628\u0647 \u0627\u0645\u0631\u0648\u0632");
         }
@@ -15562,10 +15739,10 @@ var MorningBriefingModal = class extends import_obsidian38.Modal {
 };
 
 // src/obsidian/views/activity-heatmap-view.ts
-var import_obsidian40 = require("obsidian");
+var import_obsidian41 = require("obsidian");
 
 // src/obsidian/activity-heatmap.ts
-var import_obsidian39 = require("obsidian");
+var import_obsidian40 = require("obsidian");
 
 // src/core/activity-heatmap.js
 init_date();
@@ -15748,11 +15925,24 @@ var ActivityHeatmap = class {
       weeksCount: 52,
       timeZone: this.host.timeZone
     });
+    const focusHistory = this.host.focusHistory ? this.host.focusHistory() : [];
+    const focusByDay = /* @__PURE__ */ new Map();
+    let totalFocusMinutes = 0;
+    let totalFocusSessions = 0;
+    for (const rec of focusHistory) {
+      const key = toDateKey(rec.completedAt, this.host.timeZone);
+      if (!key) continue;
+      const mins = Number(rec.durationMinutes ?? 0);
+      totalFocusSessions++;
+      totalFocusMinutes += mins;
+      const prev = focusByDay.get(key) ?? { sessions: 0, minutes: 0 };
+      focusByDay.set(key, { sessions: prev.sessions + 1, minutes: prev.minutes + mins });
+    }
     const header = this.element.createDiv({ cls: "ticktick-heatmap-header" });
     const titleGroup = header.createDiv({ cls: "ticktick-heatmap-title-group" });
     const title = titleGroup.createDiv({ cls: "ticktick-heatmap-title" });
     const iconSpan = title.createSpan();
-    (0, import_obsidian39.setIcon)(iconSpan, "flame");
+    (0, import_obsidian40.setIcon)(iconSpan, "flame");
     title.createSpan({ text: "\u0647\u06CC\u062A\u200C\u0645\u067E \u0641\u0639\u0627\u0644\u06CC\u062A \u0648 \u067E\u06CC\u0648\u0633\u062A\u06AF\u06CC \u0633\u0627\u0644\u0627\u0646\u0647" });
     titleGroup.createSpan({
       cls: "ticktick-heatmap-subtitle",
@@ -15763,6 +15953,7 @@ var ActivityHeatmap = class {
     this.renderKpi(kpiGrid, "\u{1F3C6} \u0628\u0647\u062A\u0631\u06CC\u0646 \u0631\u06A9\u0648\u0631\u062F", `${data.summary.longestStreak} \u0631\u0648\u0632`);
     this.renderKpi(kpiGrid, "\u2705 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647", String(data.summary.totalTasksCompleted));
     this.renderKpi(kpiGrid, "\u{1F48E} \u0639\u0627\u062F\u062A\u200C\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647", String(data.summary.totalHabitsCompleted));
+    this.renderKpi(kpiGrid, "\u23F1\uFE0F \u062A\u0645\u0631\u06A9\u0632 \u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648", `${totalFocusMinutes} \u062F\u0642\u06CC\u0642\u0647 (${totalFocusSessions})`);
     this.renderKpi(kpiGrid, "\u{1F3AF} \u06A9\u0644 \u0641\u0639\u0627\u0644\u06CC\u062A\u200C\u0647\u0627", String(data.summary.totalActivities));
     const matrixCard = this.element.createDiv({ cls: "ticktick-heatmap-matrix-card" });
     const gridWrap = matrixCard.createDiv({ cls: "ticktick-heatmap-grid-wrap" });
@@ -15788,7 +15979,7 @@ var ActivityHeatmap = class {
         cell.dataset.date = day.dateKey;
         cell.dataset.jalali = day.jalaliKey;
         cell.addEventListener("mouseenter", (e) => {
-          this.showTooltip(e, day);
+          this.showTooltip(e, day, focusByDay.get(day.dateKey));
         });
         cell.addEventListener("mouseleave", () => {
           this.removeTooltip();
@@ -15808,7 +15999,7 @@ var ActivityHeatmap = class {
     card.createDiv({ cls: "ticktick-heatmap-kpi-val", text: val });
     card.createDiv({ cls: "ticktick-heatmap-kpi-label", text: label });
   }
-  showTooltip(e, day) {
+  showTooltip(e, day, focusInfo) {
     this.removeTooltip();
     const tooltip = document.body.createDiv({ cls: "ticktick-heatmap-tooltip" });
     this.tooltipEl = tooltip;
@@ -15816,12 +16007,13 @@ var ActivityHeatmap = class {
     tooltip.createDiv({ cls: "ticktick-heatmap-tooltip-title", text: pDate });
     if (day.isFuture) {
       tooltip.createDiv({ text: "\u0631\u0648\u0632 \u0622\u06CC\u0646\u062F\u0647" });
-    } else if (day.score === 0) {
+    } else if (day.score === 0 && !focusInfo) {
       tooltip.createDiv({ text: "\u0628\u062F\u0648\u0646 \u0641\u0639\u0627\u0644\u06CC\u062A \u062B\u0628\u062A\u200C\u0634\u062F\u0647" });
     } else {
+      const focusPart = focusInfo ? `\u060C ${focusInfo.minutes} \u062F\u0642\u06CC\u0642\u0647 \u062A\u0645\u0631\u06A9\u0632` : "";
       tooltip.createDiv({
         cls: "ticktick-heatmap-tooltip-score",
-        text: `${day.score} \u0641\u0639\u0627\u0644\u06CC\u062A (${day.tasks.length} \u062A\u0633\u06A9\u060C ${day.habits.length} \u0639\u0627\u062F\u062A)`
+        text: `${day.score} \u0641\u0639\u0627\u0644\u06CC\u062A (${day.tasks.length} \u062A\u0633\u06A9\u060C ${day.habits.length} \u0639\u0627\u062F\u062A${focusPart})`
       });
       const list = tooltip.createDiv({ cls: "ticktick-heatmap-tooltip-list" });
       for (const t of day.tasks.slice(0, 5)) {
@@ -15848,7 +16040,7 @@ var ActivityHeatmap = class {
 };
 
 // src/obsidian/views/activity-heatmap-view.ts
-var ActivityHeatmapView = class extends import_obsidian40.ItemView {
+var ActivityHeatmapView = class extends import_obsidian41.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -15893,7 +16085,7 @@ var ActivityHeatmapView = class extends import_obsidian40.ItemView {
 };
 
 // src/obsidian/query-block.ts
-var import_obsidian41 = require("obsidian");
+var import_obsidian42 = require("obsidian");
 
 // src/core/query-engine.js
 init_task_filter();
@@ -16174,18 +16366,18 @@ var QueryBlockRenderer = class {
           if (markCompleted) {
             await this.host.complete(task);
             itemEl.addClass("is-completed");
-            new import_obsidian41.Notice(`\u062A\u0633\u06A9 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F: ${task.title}`);
+            new import_obsidian42.Notice(`\u062A\u0633\u06A9 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F: ${task.title}`);
           } else {
             if (this.host.updateTask) {
               await this.host.updateTask({ id: task.id, status: 0 });
             }
             task.status = 0;
             itemEl.removeClass("is-completed");
-            new import_obsidian41.Notice(`\u062A\u0633\u06A9 \u0645\u062C\u062F\u062F\u0627\u064B \u0641\u0639\u0627\u0644 \u0634\u062F: ${task.title}`);
+            new import_obsidian42.Notice(`\u062A\u0633\u06A9 \u0645\u062C\u062F\u062F\u0627\u064B \u0641\u0639\u0627\u0644 \u0634\u062F: ${task.title}`);
           }
         } catch (err) {
           checkEl.checked = !markCompleted;
-          new import_obsidian41.Notice(`\u062E\u0637\u0627 \u062F\u0631 \u062A\u063A\u06CC\u06CC\u0631 \u0648\u0636\u0639\u06CC\u062A \u062A\u0633\u06A9: ${err.message}`);
+          new import_obsidian42.Notice(`\u062E\u0637\u0627 \u062F\u0631 \u062A\u063A\u06CC\u06CC\u0631 \u0648\u0636\u0639\u06CC\u062A \u062A\u0633\u06A9: ${err.message}`);
         }
       });
       const contentEl = itemEl.createDiv({ cls: "ticktick-query-item-content" });
@@ -16236,7 +16428,7 @@ var QueryBlockRenderer = class {
 };
 
 // src/obsidian/editor-suggest.ts
-var import_obsidian42 = require("obsidian");
+var import_obsidian43 = require("obsidian");
 
 // src/core/editor-suggest-matcher.js
 init_task_filter();
@@ -16307,7 +16499,7 @@ function formatTaskMarkdownLink(task, options = {}) {
 }
 
 // src/obsidian/editor-suggest.ts
-var TickTickEditorSuggest = class extends import_obsidian42.EditorSuggest {
+var TickTickEditorSuggest = class extends import_obsidian43.EditorSuggest {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -16371,7 +16563,7 @@ var TickTickEditorSuggest = class extends import_obsidian42.EditorSuggest {
 };
 
 // src/obsidian/canvas-exporter.ts
-var import_obsidian43 = require("obsidian");
+var import_obsidian44 = require("obsidian");
 
 // src/core/canvas-exporter.js
 function getPriorityCanvasColor(priority) {
@@ -16511,7 +16703,7 @@ function generateCanvasFromTasks(tasks, options = {}) {
 
 // src/obsidian/canvas-exporter.ts
 init_date();
-var CanvasExportModal = class extends import_obsidian43.Modal {
+var CanvasExportModal = class extends import_obsidian44.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -16529,7 +16721,7 @@ var CanvasExportModal = class extends import_obsidian43.Modal {
       text: "\u062A\u0628\u062F\u06CC\u0644 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC TickTick \u0628\u0647 \u06A9\u0627\u0631\u062A\u200C\u0647\u0627\u06CC \u062A\u0639\u0627\u0645\u0644\u06CC \u0648 \u0645\u062A\u0635\u0644 \u0628\u0647 \u0647\u0645 \u062F\u0631 \u0628\u0648\u0645 \u0628\u0635\u0631\u06CC Obsidian.",
       cls: "setting-item-description"
     });
-    new import_obsidian43.Setting(contentEl).setName("\u0646\u062D\u0648\u0647 \u062F\u0633\u062A\u0647\u200C\u0628\u0646\u062F\u06CC \u0633\u062A\u0648\u0646\u200C\u0647\u0627").setDesc("\u06A9\u0627\u0631\u062A\u200C\u0647\u0627 \u062F\u0631 \u0686\u0647 \u0633\u062A\u0648\u0646\u200C\u0647\u0627 \u06CC\u0627 \u06A9\u0627\u062F\u0631\u0647\u0627\u06CC\u06CC \u0642\u0631\u0627\u0631 \u06AF\u06CC\u0631\u0646\u062F").addDropdown((dd) => {
+    new import_obsidian44.Setting(contentEl).setName("\u0646\u062D\u0648\u0647 \u062F\u0633\u062A\u0647\u200C\u0628\u0646\u062F\u06CC \u0633\u062A\u0648\u0646\u200C\u0647\u0627").setDesc("\u06A9\u0627\u0631\u062A\u200C\u0647\u0627 \u062F\u0631 \u0686\u0647 \u0633\u062A\u0648\u0646\u200C\u0647\u0627 \u06CC\u0627 \u06A9\u0627\u062F\u0631\u0647\u0627\u06CC\u06CC \u0642\u0631\u0627\u0631 \u06AF\u06CC\u0631\u0646\u062F").addDropdown((dd) => {
       dd.addOption("projects", "\u{1F4C1} \u0628\u0631 \u0627\u0633\u0627\u0633 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627 (Projects)");
       dd.addOption("eisenhower", "\u{1F525} \u0628\u0631 \u0627\u0633\u0627\u0633 \u0645\u0627\u062A\u0631\u06CC\u0633 \u0622\u06CC\u0632\u0646\u0647\u0627\u0648\u0631 (Eisenhower Matrix)");
       dd.addOption("status", "\u23F3 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0648\u0636\u0639\u06CC\u062A (To Do / Done)");
@@ -16538,13 +16730,13 @@ var CanvasExportModal = class extends import_obsidian43.Modal {
         this.groupBy = val;
       });
     });
-    new import_obsidian43.Setting(contentEl).setName("\u0646\u0627\u0645 \u0641\u0627\u06CC\u0644 \u0628\u0648\u0645").setDesc("\u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644 \u062E\u0631\u0648\u062C\u06CC \u0628\u0627 \u067E\u0633\u0648\u0646\u062F .canvas").addText((text) => {
+    new import_obsidian44.Setting(contentEl).setName("\u0646\u0627\u0645 \u0641\u0627\u06CC\u0644 \u0628\u0648\u0645").setDesc("\u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644 \u062E\u0631\u0648\u062C\u06CC \u0628\u0627 \u067E\u0633\u0648\u0646\u062F .canvas").addText((text) => {
       text.setValue(this.fileName);
       text.onChange((val) => {
         this.fileName = val.trim();
       });
     });
-    new import_obsidian43.Setting(contentEl).setName("\u0634\u0627\u0645\u0644 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647").setDesc("\u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u0646\u06CC\u0632 \u0628\u0647 \u0628\u0648\u0645 \u0627\u0636\u0627\u0641\u0647 \u0634\u0648\u0646\u062F").addToggle((toggle) => {
+    new import_obsidian44.Setting(contentEl).setName("\u0634\u0627\u0645\u0644 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647").setDesc("\u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u0646\u06CC\u0632 \u0628\u0647 \u0628\u0648\u0645 \u0627\u0636\u0627\u0641\u0647 \u0634\u0648\u0646\u062F").addToggle((toggle) => {
       toggle.setValue(this.includeCompleted);
       toggle.onChange((val) => {
         this.includeCompleted = val;
@@ -16562,7 +16754,7 @@ var CanvasExportModal = class extends import_obsidian43.Modal {
         await this.performExport();
         this.close();
       } catch (err) {
-        new import_obsidian43.Notice(`\u062E\u0637\u0627 \u062F\u0631 \u0627\u06CC\u062C\u0627\u062F Canvas: ${err.message}`);
+        new import_obsidian44.Notice(`\u062E\u0637\u0627 \u062F\u0631 \u0627\u06CC\u062C\u0627\u062F Canvas: ${err.message}`);
         exportBtn.disabled = false;
         exportBtn.setText("\u{1F3A8} \u0627\u06CC\u062C\u0627\u062F \u0648 \u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 Canvas");
       }
@@ -16589,14 +16781,14 @@ var CanvasExportModal = class extends import_obsidian43.Modal {
       targetPath += ".canvas";
     }
     let file = this.app.vault.getAbstractFileByPath(targetPath);
-    if (file instanceof import_obsidian43.TFile) {
+    if (file instanceof import_obsidian44.TFile) {
       await this.app.vault.modify(file, jsonText);
-      new import_obsidian43.Notice(`\u0628\u0648\u0645 \u0628\u0635\u0631\u06CC ${targetPath} \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0634\u062F.`);
+      new import_obsidian44.Notice(`\u0628\u0648\u0645 \u0628\u0635\u0631\u06CC ${targetPath} \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0634\u062F.`);
     } else {
       file = await this.app.vault.create(targetPath, jsonText);
-      new import_obsidian43.Notice(`\u0628\u0648\u0645 \u0628\u0635\u0631\u06CC ${targetPath} \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0627\u06CC\u062C\u0627\u062F \u0634\u062F.`);
+      new import_obsidian44.Notice(`\u0628\u0648\u0645 \u0628\u0635\u0631\u06CC ${targetPath} \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0627\u06CC\u062C\u0627\u062F \u0634\u062F.`);
     }
-    if (file instanceof import_obsidian43.TFile) {
+    if (file instanceof import_obsidian44.TFile) {
       const leaf = this.app.workspace.getLeaf("tab");
       await leaf.openFile(file);
     }
@@ -16607,7 +16799,7 @@ var CanvasExportModal = class extends import_obsidian43.Modal {
 };
 
 // src/obsidian/reminder-service.ts
-var import_obsidian44 = require("obsidian");
+var import_obsidian45 = require("obsidian");
 
 // src/core/reminder-daemon.js
 init_date();
@@ -16736,7 +16928,7 @@ var ReminderService = class {
     }
   }
   showReminderNotice(task, diffMinutes, today, currentMinutes) {
-    const notice = new import_obsidian44.Notice("", 2e4);
+    const notice = new import_obsidian45.Notice("", 2e4);
     const el = notice.noticeEl;
     el.empty();
     el.addClass("ticktick-reminder-notice");
@@ -16751,14 +16943,14 @@ var ReminderService = class {
     completeBtn.onclick = async () => {
       notice.hide();
       await this.plugin.completeTask(task);
-      new import_obsidian44.Notice(`\u062A\u0633\u06A9 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F: ${task.title}`);
+      new import_obsidian45.Notice(`\u062A\u0633\u06A9 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F: ${task.title}`);
     };
     const snoozeBtn = btnRow.createEl("button", { text: "\u{1F4A4} \u062A\u0639\u0648\u06CC\u0642 \u06F1\u06F5 \u062F" });
     snoozeBtn.onclick = async () => {
       notice.hide();
       const mutation = computeSnoozeMutation(task, today, currentMinutes, 15, this.plugin.settings.timeZone);
       await this.plugin.updateTask(mutation);
-      new import_obsidian44.Notice(`\u062A\u0633\u06A9 \u06F1\u06F5 \u062F\u0642\u06CC\u0642\u0647 \u0628\u0647 \u062A\u0639\u0648\u06CC\u0642 \u0627\u0641\u062A\u0627\u062F: ${task.title}`);
+      new import_obsidian45.Notice(`\u062A\u0633\u06A9 \u06F1\u06F5 \u062F\u0642\u06CC\u0642\u0647 \u0628\u0647 \u062A\u0639\u0648\u06CC\u0642 \u0627\u0641\u062A\u0627\u062F: ${task.title}`);
     };
     const dismissBtn = btnRow.createEl("button", { text: "\u2715" });
     dismissBtn.onclick = () => {
@@ -16768,12 +16960,12 @@ var ReminderService = class {
 };
 
 // src/obsidian/settings.ts
-var import_obsidian48 = require("obsidian");
+var import_obsidian49 = require("obsidian");
 init_date();
 
 // src/obsidian/modals/web-login-modal.ts
-var import_obsidian45 = require("obsidian");
-var TickTickWebLoginModal = class extends import_obsidian45.Modal {
+var import_obsidian46 = require("obsidian");
+var TickTickWebLoginModal = class extends import_obsidian46.Modal {
   resolveResult;
   result = new Promise((resolve) => this.resolveResult = resolve);
   submitted = false;
@@ -16783,12 +16975,12 @@ var TickTickWebLoginModal = class extends import_obsidian45.Modal {
     this.contentEl.createEl("p", { text: "\u0631\u0645\u0632 \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u0633\u062A TickTick \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u062F\u0631 Obsidian \u0630\u062E\u06CC\u0631\u0647 \u0646\u062E\u0648\u0627\u0647\u062F \u0634\u062F." });
     let username = "";
     let password = "";
-    new import_obsidian45.Setting(this.contentEl).setName("\u0627\u06CC\u0645\u06CC\u0644 \u06CC\u0627 \u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC").addText((input) => {
+    new import_obsidian46.Setting(this.contentEl).setName("\u0627\u06CC\u0645\u06CC\u0644 \u06CC\u0627 \u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC").addText((input) => {
       input.inputEl.autocomplete = "username";
       input.inputEl.addClass("ticktick-input-full-width");
       input.onChange((value) => username = value);
     });
-    new import_obsidian45.Setting(this.contentEl).setName("\u0631\u0645\u0632 \u0639\u0628\u0648\u0631").addText((input) => {
+    new import_obsidian46.Setting(this.contentEl).setName("\u0631\u0645\u0632 \u0639\u0628\u0648\u0631").addText((input) => {
       input.inputEl.type = "password";
       input.inputEl.autocomplete = "current-password";
       input.inputEl.addClass("ticktick-input-full-width");
@@ -16798,7 +16990,7 @@ var TickTickWebLoginModal = class extends import_obsidian45.Modal {
     actions.createEl("button", { text: "\u0627\u0646\u0635\u0631\u0627\u0641" }).addEventListener("click", () => this.finish(null));
     actions.createEl("button", { text: "\u0648\u0631\u0648\u062F \u0648 \u0627\u062A\u0635\u0627\u0644", cls: "mod-cta" }).addEventListener("click", () => {
       if (!username.trim() || !password) {
-        new import_obsidian45.Notice("\u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0648 \u0631\u0645\u0632 \u0639\u0628\u0648\u0631 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.");
+        new import_obsidian46.Notice("\u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0648 \u0631\u0645\u0632 \u0639\u0628\u0648\u0631 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.");
         return;
       }
       this.finish({ username, password });
@@ -16824,8 +17016,8 @@ var TickTickWebLoginModal = class extends import_obsidian45.Modal {
 };
 
 // src/obsidian/modals/legacy-backup-migration-modal.ts
-var import_obsidian46 = require("obsidian");
-var LegacyBackupMigrationModal = class extends import_obsidian46.Modal {
+var import_obsidian47 = require("obsidian");
+var LegacyBackupMigrationModal = class extends import_obsidian47.Modal {
   constructor(app, count, size) {
     super(app);
     this.count = count;
@@ -16861,8 +17053,8 @@ var LegacyBackupMigrationModal = class extends import_obsidian46.Modal {
 };
 
 // src/obsidian/modals/managed-report-modal.ts
-var import_obsidian47 = require("obsidian");
-var ManagedReportModal = class extends import_obsidian47.Modal {
+var import_obsidian48 = require("obsidian");
+var ManagedReportModal = class extends import_obsidian48.Modal {
   constructor(app, latest) {
     super(app);
     this.latest = latest;
@@ -16882,7 +17074,7 @@ var ManagedReportModal = class extends import_obsidian47.Modal {
 };
 
 // src/obsidian/settings.ts
-var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
+var TickTickBridgeSettings = class extends import_obsidian49.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -16923,9 +17115,9 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
       try {
         const res = await this.plugin.testConnection();
         if (res.success) {
-          new import_obsidian48.Notice(`\u2705 ${res.message}`);
+          new import_obsidian49.Notice(`\u2705 ${res.message}`);
         } else {
-          new import_obsidian48.Notice(`\u274C ${res.message}`);
+          new import_obsidian49.Notice(`\u274C ${res.message}`);
         }
         this.display();
       } finally {
@@ -16933,8 +17125,8 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
         testConnBtn.setText("\u062A\u0633\u062A \u0627\u062A\u0635\u0627\u0644");
       }
     });
-    new import_obsidian48.Setting(containerEl).setName("\u{1F511} \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A \u0648 \u0627\u062A\u0635\u0627\u0644 \u0631\u0633\u0645\u06CC (TickTick Open API)").setHeading();
-    new import_obsidian48.Setting(containerEl).setName("API Token (\u062A\u0648\u06A9\u0646 \u0627\u0635\u0644\u06CC \u0648 \u062F\u0627\u0626\u0645\u06CC)").setDesc("\u062A\u0648\u06A9\u0646 \u0634\u062E\u0635\u06CC \u0631\u0633\u0645\u06CC TickTick\u061B \u0627\u06CC\u0646 \u062A\u0648\u06A9\u0646 \u062F\u0627\u0626\u0645\u06CC \u0627\u0633\u062A\u060C \u0645\u0646\u0642\u0636\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u062A\u0645\u0627\u0645\u06CC \u0627\u0645\u06A9\u0627\u0646\u0627\u062A (\u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u060C \u062A\u0633\u06A9\u200C\u0647\u0627\u060C \u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u06A9\u0627\u0646\u0628\u0627\u0646\u060C \u0632\u06CC\u0631\u062A\u0633\u06A9\u200C\u0647\u0627\u060C \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A\u200C\u0647\u0627 \u0648 \u0639\u0627\u062F\u062A\u200C\u0647\u0627) \u0631\u0627 \u0628\u0647 \u0637\u0648\u0631 \u06A9\u0627\u0645\u0644 \u067E\u0648\u0634\u0634 \u0645\u06CC\u200C\u062F\u0647\u062F.").addText((input) => {
+    new import_obsidian49.Setting(containerEl).setName("\u{1F511} \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A \u0648 \u0627\u062A\u0635\u0627\u0644 \u0631\u0633\u0645\u06CC (TickTick Open API)").setHeading();
+    new import_obsidian49.Setting(containerEl).setName("API Token (\u062A\u0648\u06A9\u0646 \u0627\u0635\u0644\u06CC \u0648 \u062F\u0627\u0626\u0645\u06CC)").setDesc("\u062A\u0648\u06A9\u0646 \u0634\u062E\u0635\u06CC \u0631\u0633\u0645\u06CC TickTick\u061B \u0627\u06CC\u0646 \u062A\u0648\u06A9\u0646 \u062F\u0627\u0626\u0645\u06CC \u0627\u0633\u062A\u060C \u0645\u0646\u0642\u0636\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u062A\u0645\u0627\u0645\u06CC \u0627\u0645\u06A9\u0627\u0646\u0627\u062A (\u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u060C \u062A\u0633\u06A9\u200C\u0647\u0627\u060C \u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u06A9\u0627\u0646\u0628\u0627\u0646\u060C \u0632\u06CC\u0631\u062A\u0633\u06A9\u200C\u0647\u0627\u060C \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A\u200C\u0647\u0627 \u0648 \u0639\u0627\u062F\u062A\u200C\u0647\u0627) \u0631\u0627 \u0628\u0647 \u0637\u0648\u0631 \u06A9\u0627\u0645\u0644 \u067E\u0648\u0634\u0634 \u0645\u06CC\u200C\u062F\u0647\u062F.").addText((input) => {
       input.inputEl.type = "password";
       input.setValue(this.plugin.settings.apiToken).onChange(async (value) => {
         this.plugin.settings.apiToken = value.trim();
@@ -16946,9 +17138,9 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
       try {
         const res = await this.plugin.testConnection();
         if (res.success) {
-          new import_obsidian48.Notice(`\u2705 ${res.message}`);
+          new import_obsidian49.Notice(`\u2705 ${res.message}`);
         } else {
-          new import_obsidian48.Notice(`\u274C ${res.message}`);
+          new import_obsidian49.Notice(`\u274C ${res.message}`);
         }
         this.display();
       } finally {
@@ -16961,33 +17153,33 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
     webTitle.createSpan({ text: "\u{1F310} \u0646\u0634\u0633\u062A \u0648\u0628 (Web Session) \u2014 \u0627\u062E\u062A\u06CC\u0627\u0631\u06CC" });
     const webDesc = webSubcard.createDiv({ cls: "ticktick-settings-subcard-desc" });
     webDesc.setText("\u062A\u0648\u062C\u0647: \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0627\u062E\u062A\u06CC\u0627\u0631\u06CC \u0627\u0633\u062A \u0648 \u0628\u0631\u0627\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0639\u0627\u062F\u06CC \u0646\u06CC\u0627\u0632\u06CC \u0628\u0647 \u0622\u0646 \u0646\u06CC\u0633\u062A\u060C \u0686\u0631\u0627 \u06A9\u0647 \u062A\u0645\u0627\u0645 \u0627\u0645\u06A9\u0627\u0646\u0627\u062A \u062A\u0648\u0633\u0637 API Token \u0628\u0627\u0644\u0627 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.");
-    new import_obsidian48.Setting(webSubcard).setName("\u0648\u0631\u0648\u062F \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u0647 \u062D\u0633\u0627\u0628 \u0648\u0628 TickTick").setDesc("\u0645\u0633\u062A\u0642\u06CC\u0645\u0627\u064B \u0628\u0627 \u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0648 \u0631\u0645\u0632 \u0648\u0627\u0631\u062F TickTick \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0648\u0631\u0648\u062F \u0630\u062E\u06CC\u0631\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F.").addButton((button) => button.setButtonText("\u0648\u0631\u0648\u062F \u0628\u0647 \u062D\u0633\u0627\u0628 \u0648\u0628").onClick(async () => {
+    new import_obsidian49.Setting(webSubcard).setName("\u0648\u0631\u0648\u062F \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u0647 \u062D\u0633\u0627\u0628 \u0648\u0628 TickTick").setDesc("\u0645\u0633\u062A\u0642\u06CC\u0645\u0627\u064B \u0628\u0627 \u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0648 \u0631\u0645\u0632 \u0648\u0627\u0631\u062F TickTick \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0648\u0631\u0648\u062F \u0630\u062E\u06CC\u0631\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F.").addButton((button) => button.setButtonText("\u0648\u0631\u0648\u062F \u0628\u0647 \u062D\u0633\u0627\u0628 \u0648\u0628").onClick(async () => {
       const credentials = await new TickTickWebLoginModal(this.app).openAndWait();
       if (!credentials) return;
       button.setDisabled(true);
       try {
         await this.plugin.loginToTickTickWeb(credentials.username, credentials.password);
-        new import_obsidian48.Notice("\u0648\u0631\u0648\u062F \u0628\u0647 \u062D\u0633\u0627\u0628 \u0648\u0628 TickTick \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0627\u0646\u062C\u0627\u0645 \u0634\u062F.");
+        new import_obsidian49.Notice("\u0648\u0631\u0648\u062F \u0628\u0647 \u062D\u0633\u0627\u0628 \u0648\u0628 TickTick \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0627\u0646\u062C\u0627\u0645 \u0634\u062F.");
         this.display();
       } catch (error) {
-        new import_obsidian48.Notice(error instanceof Error ? error.message : "\u0648\u0631\u0648\u062F \u0628\u0647 \u062D\u0633\u0627\u0628 \u0648\u0628 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+        new import_obsidian49.Notice(error instanceof Error ? error.message : "\u0648\u0631\u0648\u062F \u0628\u0647 \u062D\u0633\u0627\u0628 \u0648\u0628 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
       } finally {
         button.setDisabled(false);
       }
     }));
-    new import_obsidian48.Setting(webSubcard).setName("\u0627\u0646\u062A\u0642\u0627\u0644 \u0627\u062A\u0635\u0627\u0644 \u0627\u0632 \u0627\u0641\u0632\u0648\u0646\u0647 TickTickSync").setDesc("\u062F\u0631 \u0635\u0648\u0631\u062A \u0646\u0635\u0628 \u0628\u0648\u062F\u0646 \u0627\u0641\u0632\u0648\u0646\u0647 \u0642\u062F\u06CC\u0645\u06CC TickTickSync\u060C \u0646\u0634\u0633\u062A \u0622\u0646 \u0631\u0627 \u0648\u0627\u0631\u062F \u0645\u06CC\u200C\u06A9\u0646\u062F.").addButton((button) => button.setButtonText("\u0648\u0627\u0631\u062F \u06A9\u0631\u062F\u0646 \u0627\u0632 TickTickSync").onClick(async () => {
+    new import_obsidian49.Setting(webSubcard).setName("\u0627\u0646\u062A\u0642\u0627\u0644 \u0627\u062A\u0635\u0627\u0644 \u0627\u0632 \u0627\u0641\u0632\u0648\u0646\u0647 TickTickSync").setDesc("\u062F\u0631 \u0635\u0648\u0631\u062A \u0646\u0635\u0628 \u0628\u0648\u062F\u0646 \u0627\u0641\u0632\u0648\u0646\u0647 \u0642\u062F\u06CC\u0645\u06CC TickTickSync\u060C \u0646\u0634\u0633\u062A \u0622\u0646 \u0631\u0627 \u0648\u0627\u0631\u062F \u0645\u06CC\u200C\u06A9\u0646\u062F.").addButton((button) => button.setButtonText("\u0648\u0627\u0631\u062F \u06A9\u0631\u062F\u0646 \u0627\u0632 TickTickSync").onClick(async () => {
       button.setDisabled(true);
       try {
         const result = await this.plugin.importTickTickSyncSession();
-        new import_obsidian48.Notice(result.hasCookie ? "\u0627\u062A\u0635\u0627\u0644 TickTickSync \u0648\u0627\u0631\u062F \u0634\u062F." : "\u0627\u062A\u0635\u0627\u0644 \u0648\u0627\u0631\u062F \u0634\u062F\u061B \u062F\u0631 \u0635\u0648\u0631\u062A \u062E\u0637\u0627 \u0627\u0641\u0632\u0648\u0646\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0631\u0627 \u06CC\u06A9 \u0628\u0627\u0631 \u0628\u0627\u0632 \u06A9\u0646.");
+        new import_obsidian49.Notice(result.hasCookie ? "\u0627\u062A\u0635\u0627\u0644 TickTickSync \u0648\u0627\u0631\u062F \u0634\u062F." : "\u0627\u062A\u0635\u0627\u0644 \u0648\u0627\u0631\u062F \u0634\u062F\u061B \u062F\u0631 \u0635\u0648\u0631\u062A \u062E\u0637\u0627 \u0627\u0641\u0632\u0648\u0646\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0631\u0627 \u06CC\u06A9 \u0628\u0627\u0631 \u0628\u0627\u0632 \u06A9\u0646.");
         this.display();
       } catch (error) {
-        new import_obsidian48.Notice(error instanceof Error ? error.message : "\u0648\u0627\u0631\u062F \u06A9\u0631\u062F\u0646 \u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+        new import_obsidian49.Notice(error instanceof Error ? error.message : "\u0648\u0627\u0631\u062F \u06A9\u0631\u062F\u0646 \u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
       } finally {
         button.setDisabled(false);
       }
     }));
-    new import_obsidian48.Setting(webSubcard).setName("Cookie \u0648\u0628 \u062A\u06A9\u0645\u06CC\u0644\u06CC (\u062F\u0633\u062A\u06CC)").setDesc("\u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A\u06CC \u06A9\u0647 \u0648\u0631\u0648\u062F \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0628\u0627\u0634\u062F\u060C \u06A9\u0648\u06A9\u06CC \u0648\u0628 TickTick \u0631\u0627 \u0627\u06CC\u0646\u062C\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.").addText((input) => {
+    new import_obsidian49.Setting(webSubcard).setName("Cookie \u0648\u0628 \u062A\u06A9\u0645\u06CC\u0644\u06CC (\u062F\u0633\u062A\u06CC)").setDesc("\u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A\u06CC \u06A9\u0647 \u0648\u0631\u0648\u062F \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0628\u0627\u0634\u062F\u060C \u06A9\u0648\u06A9\u06CC \u0648\u0628 TickTick \u0631\u0627 \u0627\u06CC\u0646\u062C\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.").addText((input) => {
       input.inputEl.type = "password";
       input.inputEl.addClass("ticktick-input-cookie");
       input.setValue(this.plugin.settings.webSessionCookie).onChange(async (value) => {
@@ -16995,22 +17187,22 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    new import_obsidian48.Setting(webSubcard).setName("\u062A\u0633\u062A \u0641\u06CC\u062F \u0648\u0628 \u0639\u0627\u062F\u062A\u200C\u0647\u0627").setDesc("\u0628\u0631\u0631\u0633\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0686\u06A9\u200C\u0627\u06CC\u0646\u200C\u0647\u0627\u06CC \u0627\u0645\u0631\u0648\u0632 \u0627\u0632 \u0637\u0631\u06CC\u0642 \u0633\u0631\u0648\u06CC\u0633 \u0648\u0628 TickTick.").addButton((button) => button.setButtonText("\u062A\u0633\u062A \u0627\u062A\u0635\u0627\u0644 \u0648\u0628").onClick(async () => {
+    new import_obsidian49.Setting(webSubcard).setName("\u062A\u0633\u062A \u0641\u06CC\u062F \u0648\u0628 \u0639\u0627\u062F\u062A\u200C\u0647\u0627").setDesc("\u0628\u0631\u0631\u0633\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0686\u06A9\u200C\u0627\u06CC\u0646\u200C\u0647\u0627\u06CC \u0627\u0645\u0631\u0648\u0632 \u0627\u0632 \u0637\u0631\u06CC\u0642 \u0633\u0631\u0648\u06CC\u0633 \u0648\u0628 TickTick.").addButton((button) => button.setButtonText("\u062A\u0633\u062A \u0627\u062A\u0635\u0627\u0644 \u0648\u0628").onClick(async () => {
       button.setDisabled(true);
       try {
         const habits = await this.plugin.client().listHabits();
         const checkins = await this.plugin.webHabitCheckins(habits.map((h) => h.id), todayInZone(this.plugin.settings.timeZone));
         if (!checkins) throw new Error("\u0646\u0634\u0633\u062A \u0648\u0628 \u0645\u0646\u0642\u0636\u06CC \u0634\u062F\u0647 \u06CC\u0627 \u067E\u0627\u0633\u062E\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
         const count = [...checkins.values()].flat().filter((e) => e.status === 2).length;
-        new import_obsidian48.Notice(`\u0627\u062A\u0635\u0627\u0644 \u0648\u0628 \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A: ${count} \u0686\u06A9\u200C\u0627\u06CC\u0646 \u0627\u0645\u0631\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0647 \u0634\u062F.`);
+        new import_obsidian49.Notice(`\u0627\u062A\u0635\u0627\u0644 \u0648\u0628 \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A: ${count} \u0686\u06A9\u200C\u0627\u06CC\u0646 \u0627\u0645\u0631\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0647 \u0634\u062F.`);
       } catch (error) {
-        new import_obsidian48.Notice(error instanceof Error ? error.message : "\u0627\u062A\u0635\u0627\u0644 \u0648\u0628 \u0639\u0627\u062F\u062A\u200C\u0647\u0627 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+        new import_obsidian49.Notice(error instanceof Error ? error.message : "\u0627\u062A\u0635\u0627\u0644 \u0648\u0628 \u0639\u0627\u062F\u062A\u200C\u0647\u0627 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
       } finally {
         button.setDisabled(false);
       }
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u{1F504} \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0648 \u062E\u0648\u062F\u06A9\u0627\u0631\u0633\u0627\u0632\u06CC (Sync & Schedule)").setHeading();
-    new import_obsidian48.Setting(containerEl).setName("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062F\u0633\u062A\u06CC").setDesc(cachedAt ? `\u0622\u062E\u0631\u06CC\u0646 \u062F\u0631\u06CC\u0627\u0641\u062A: ${cachedAt} \u2014 \u0628\u0631\u0627\u06CC \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0641\u0648\u0631\u06CC \u06A9\u0644 \u062A\u0633\u06A9\u200C\u0647\u0627\u060C \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627 \u0648 \u0639\u0627\u062F\u062A\u200C\u0647\u0627 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06A9\u0644\u06CC\u06A9 \u06A9\u0646\u06CC\u062F.` : "\u0647\u0646\u0648\u0632 \u0646\u0633\u062E\u0647 \u0645\u062D\u0644\u06CC \u0633\u0627\u062E\u062A\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0631\u0648\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0644\u0622\u0646 \u06A9\u0644\u06CC\u06A9 \u06A9\u0646\u06CC\u062F.").addButton((button) => button.setButtonText("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0644\u0622\u0646").setCta().onClick(async () => {
+    new import_obsidian49.Setting(containerEl).setName("\u{1F504} \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0648 \u062E\u0648\u062F\u06A9\u0627\u0631\u0633\u0627\u0632\u06CC (Sync & Schedule)").setHeading();
+    new import_obsidian49.Setting(containerEl).setName("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062F\u0633\u062A\u06CC").setDesc(cachedAt ? `\u0622\u062E\u0631\u06CC\u0646 \u062F\u0631\u06CC\u0627\u0641\u062A: ${cachedAt} \u2014 \u0628\u0631\u0627\u06CC \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0641\u0648\u0631\u06CC \u06A9\u0644 \u062A\u0633\u06A9\u200C\u0647\u0627\u060C \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627 \u0648 \u0639\u0627\u062F\u062A\u200C\u0647\u0627 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06A9\u0644\u06CC\u06A9 \u06A9\u0646\u06CC\u062F.` : "\u0647\u0646\u0648\u0632 \u0646\u0633\u062E\u0647 \u0645\u062D\u0644\u06CC \u0633\u0627\u062E\u062A\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0631\u0648\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0644\u0622\u0646 \u06A9\u0644\u06CC\u06A9 \u06A9\u0646\u06CC\u062F.").addButton((button) => button.setButtonText("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0644\u0622\u0646").setCta().onClick(async () => {
       button.setDisabled(true);
       button.setButtonText("\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A...");
       try {
@@ -17021,7 +17213,7 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
         button.setButtonText("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0644\u0622\u0646");
       }
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647").setDesc("\u0641\u0627\u0635\u0644\u0647 \u0632\u0645\u0627\u0646\u06CC \u0628\u0631\u0631\u0633\u06CC \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0628\u0631 \u062D\u0633\u0628 \u062B\u0627\u0646\u06CC\u0647 (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u06F3\u06F0 \u062B\u0627\u0646\u06CC\u0647\u061B \u0639\u062F\u062F \u06F0 \u06CC\u0639\u0646\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644).").addText((input) => {
+    new import_obsidian49.Setting(containerEl).setName("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647").setDesc("\u0641\u0627\u0635\u0644\u0647 \u0632\u0645\u0627\u0646\u06CC \u0628\u0631\u0631\u0633\u06CC \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0628\u0631 \u062D\u0633\u0628 \u062B\u0627\u0646\u06CC\u0647 (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u06F3\u06F0 \u062B\u0627\u0646\u06CC\u0647\u061B \u0639\u062F\u062F \u06F0 \u06CC\u0639\u0646\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644).").addText((input) => {
       input.inputEl.type = "number";
       input.inputEl.min = "0";
       input.setValue(String(this.plugin.settings.syncIntervalSeconds || this.plugin.settings.syncIntervalMinutes * 60)).onChange(async (value) => {
@@ -17033,42 +17225,42 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
         this.plugin.configureAutomaticSync();
       });
     });
-    new import_obsidian48.Setting(containerEl).setName("\u0645\u0631\u06A9\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC (Sync Control Center)").setDesc("\u0635\u0641\u062D\u0647 \u062C\u0627\u0645\u0639 \u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647 \u062C\u0632\u0626\u06CC\u0627\u062A \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC\u060C \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A\u060C \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0648 \u062D\u0644 \u062A\u0639\u0627\u0631\u0636\u200C\u0647\u0627\u06CC \u0622\u0641\u0644\u0627\u06CC\u0646.").addButton((button) => button.setButtonText("\u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 \u0645\u0631\u06A9\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A").onClick(() => void this.plugin.openControlPage("sync")));
+    new import_obsidian49.Setting(containerEl).setName("\u0645\u0631\u06A9\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC (Sync Control Center)").setDesc("\u0635\u0641\u062D\u0647 \u062C\u0627\u0645\u0639 \u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647 \u062C\u0632\u0626\u06CC\u0627\u062A \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC\u060C \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A\u060C \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0648 \u062D\u0644 \u062A\u0639\u0627\u0631\u0636\u200C\u0647\u0627\u06CC \u0622\u0641\u0644\u0627\u06CC\u0646.").addButton((button) => button.setButtonText("\u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 \u0645\u0631\u06A9\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A").onClick(() => void this.plugin.openControlPage("sync")));
     if (this.plugin.cacheConflictCount() > 0) {
-      new import_obsidian48.Setting(containerEl).setName("\u26A0\uFE0F \u062A\u0639\u0627\u0631\u0636\u200C\u0647\u0627\u06CC \u0622\u0641\u0644\u0627\u06CC\u0646 \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC").setDesc(`${this.plugin.cacheConflictCount()} \u062A\u063A\u06CC\u06CC\u0631 \u0622\u0641\u0644\u0627\u06CC\u0646 \u0628\u0627 \u0646\u0633\u062E\u0647 \u062C\u062F\u06CC\u062F\u062A\u0631 \u0633\u0631\u0648\u0631 \u0645\u063A\u0627\u06CC\u0631\u062A \u062F\u0627\u0631\u062F \u0648 \u0628\u0631\u0627\u06CC \u062C\u0644\u0648\u06AF\u06CC\u0631\u06CC \u0627\u0632 \u062D\u0630\u0641 \u062F\u0627\u062F\u0647 \u0646\u06AF\u0647 \u062F\u0627\u0634\u062A\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A.`);
+      new import_obsidian49.Setting(containerEl).setName("\u26A0\uFE0F \u062A\u0639\u0627\u0631\u0636\u200C\u0647\u0627\u06CC \u0622\u0641\u0644\u0627\u06CC\u0646 \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC").setDesc(`${this.plugin.cacheConflictCount()} \u062A\u063A\u06CC\u06CC\u0631 \u0622\u0641\u0644\u0627\u06CC\u0646 \u0628\u0627 \u0646\u0633\u062E\u0647 \u062C\u062F\u06CC\u062F\u062A\u0631 \u0633\u0631\u0648\u0631 \u0645\u063A\u0627\u06CC\u0631\u062A \u062F\u0627\u0631\u062F \u0648 \u0628\u0631\u0627\u06CC \u062C\u0644\u0648\u06AF\u06CC\u0631\u06CC \u0627\u0632 \u062D\u0630\u0641 \u062F\u0627\u062F\u0647 \u0646\u06AF\u0647 \u062F\u0627\u0634\u062A\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A.`);
     }
-    new import_obsidian48.Setting(containerEl).setName("\u{1F3A8} \u0646\u0645\u0627\u0647\u0627 \u0648 \u062A\u0631\u062C\u06CC\u062D\u0627\u062A \u0638\u0627\u0647\u0631\u06CC (Views & Appearance)").setHeading();
-    new import_obsidian48.Setting(containerEl).setName("\u0622\u06CC\u06A9\u0648\u0646\u200C\u0647\u0627\u06CC \u0646\u0648\u0627\u0631 \u06A9\u0646\u0627\u0631\u06CC (Sidebar Ribbon Icons)").setDesc("\u0646\u0645\u0627\u06CC\u0634 \u0622\u06CC\u06A9\u0648\u0646\u200C\u0647\u0627\u06CC \u0645\u06CC\u0627\u0646\u0628\u0631 \u062A\u0633\u06A9\u200C\u0647\u0627\u060C \u0639\u0627\u062F\u062A\u200C\u0647\u0627 \u0648 \u06A9\u0627\u0646\u0628\u0627\u0646 \u062F\u0631 \u0646\u0648\u0627\u0631 \u0639\u0645\u0648\u062F\u06CC \u0633\u0645\u062A \u0686\u067E \u0627\u0628\u0632\u06CC\u062F\u06CC\u0646.").addToggle((toggle) => toggle.setValue(this.plugin.settings.showRibbonIcons).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u{1F3A8} \u0646\u0645\u0627\u0647\u0627 \u0648 \u062A\u0631\u062C\u06CC\u062D\u0627\u062A \u0638\u0627\u0647\u0631\u06CC (Views & Appearance)").setHeading();
+    new import_obsidian49.Setting(containerEl).setName("\u0622\u06CC\u06A9\u0648\u0646\u200C\u0647\u0627\u06CC \u0646\u0648\u0627\u0631 \u06A9\u0646\u0627\u0631\u06CC (Sidebar Ribbon Icons)").setDesc("\u0646\u0645\u0627\u06CC\u0634 \u0622\u06CC\u06A9\u0648\u0646\u200C\u0647\u0627\u06CC \u0645\u06CC\u0627\u0646\u0628\u0631 \u062A\u0633\u06A9\u200C\u0647\u0627\u060C \u0639\u0627\u062F\u062A\u200C\u0647\u0627 \u0648 \u06A9\u0627\u0646\u0628\u0627\u0646 \u062F\u0631 \u0646\u0648\u0627\u0631 \u0639\u0645\u0648\u062F\u06CC \u0633\u0645\u062A \u0686\u067E \u0627\u0628\u0632\u06CC\u062F\u06CC\u0646.").addToggle((toggle) => toggle.setValue(this.plugin.settings.showRibbonIcons).onChange(async (value) => {
       this.plugin.settings.showRibbonIcons = value;
       await this.plugin.saveSettings();
       this.plugin.configureRibbonIcons();
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u0646\u0645\u0627\u06CC\u0634 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647").setDesc("\u062F\u0631 \u0646\u0645\u0627\u0647\u0627\u06CC \u062A\u0642\u0648\u06CC\u0645\u060C \u06A9\u0627\u0646\u0628\u0627\u0646 \u0648 \u062A\u0627\u06CC\u0645\u200C\u0644\u0627\u06CC\u0646\u060C \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u0646\u06CC\u0632 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u0646\u062F.").addToggle((toggle) => toggle.setValue(this.plugin.settings.plannerShowCompleted).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u0646\u0645\u0627\u06CC\u0634 \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647").setDesc("\u062F\u0631 \u0646\u0645\u0627\u0647\u0627\u06CC \u062A\u0642\u0648\u06CC\u0645\u060C \u06A9\u0627\u0646\u0628\u0627\u0646 \u0648 \u062A\u0627\u06CC\u0645\u200C\u0644\u0627\u06CC\u0646\u060C \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u0646\u06CC\u0632 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u0646\u062F.").addToggle((toggle) => toggle.setValue(this.plugin.settings.plannerShowCompleted).onChange(async (value) => {
       this.plugin.settings.plannerShowCompleted = value;
       await this.plugin.saveSettings();
       await this.plugin.refreshLocalSurfaces?.();
     }));
     const savedViews = this.plugin.settings.savedViews || [];
-    const savedSetting = new import_obsidian48.Setting(containerEl).setName("\u0646\u0645\u0627\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 (Saved Views)").setDesc(`${savedViews.length} \u0646\u0645\u0627\u06CC \u0633\u0641\u0627\u0631\u0634\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A. \u0627\u06CC\u0646 \u0646\u0645\u0627\u0647\u0627 \u062A\u0631\u06A9\u06CC\u0628\u200C\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631 \u0648 \u062C\u0633\u062A\u200C\u0648\u062C\u0648\u06CC \u0634\u0645\u0627 \u062F\u0631 \u06A9\u0627\u0646\u0628\u0627\u0646 \u0631\u0627 \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u06A9\u0646\u0646\u062F.`);
+    const savedSetting = new import_obsidian49.Setting(containerEl).setName("\u0646\u0645\u0627\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 (Saved Views)").setDesc(`${savedViews.length} \u0646\u0645\u0627\u06CC \u0633\u0641\u0627\u0631\u0634\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A. \u0627\u06CC\u0646 \u0646\u0645\u0627\u0647\u0627 \u062A\u0631\u06A9\u06CC\u0628\u200C\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631 \u0648 \u062C\u0633\u062A\u200C\u0648\u062C\u0648\u06CC \u0634\u0645\u0627 \u062F\u0631 \u06A9\u0627\u0646\u0628\u0627\u0646 \u0631\u0627 \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u06A9\u0646\u0646\u062F.`);
     if (savedViews.length > 0) {
       savedSetting.addButton((btn) => btn.setButtonText("\u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0647\u0645\u0647 \u0646\u0645\u0627\u0647\u0627").setWarning().onClick(async () => {
         this.plugin.settings.savedViews = [];
         await this.plugin.saveSettings();
         this.display();
-        new import_obsidian48.Notice("\u0647\u0645\u0647\u0654 \u0646\u0645\u0627\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u067E\u0627\u06A9 \u0634\u062F\u0646\u062F.");
+        new import_obsidian49.Notice("\u0647\u0645\u0647\u0654 \u0646\u0645\u0627\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u067E\u0627\u06A9 \u0634\u062F\u0646\u062F.");
       }));
     }
-    new import_obsidian48.Setting(containerEl).setName("\u0645\u0646\u0637\u0642\u0647 \u0632\u0645\u0627\u0646\u06CC (Time Zone)").setDesc("\u0645\u0646\u0637\u0642\u0647 \u0632\u0645\u0627\u0646\u06CC \u0628\u0631\u0627\u06CC \u062A\u0637\u0627\u0628\u0642 \u062A\u0627\u0631\u06CC\u062E \u0633\u0631\u0631\u0633\u06CC\u062F \u0648 \u062A\u0642\u0648\u06CC\u0645 \u0634\u0645\u0633\u06CC.").addText((input) => input.setValue(this.plugin.settings.timeZone).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u0645\u0646\u0637\u0642\u0647 \u0632\u0645\u0627\u0646\u06CC (Time Zone)").setDesc("\u0645\u0646\u0637\u0642\u0647 \u0632\u0645\u0627\u0646\u06CC \u0628\u0631\u0627\u06CC \u062A\u0637\u0627\u0628\u0642 \u062A\u0627\u0631\u06CC\u062E \u0633\u0631\u0631\u0633\u06CC\u062F \u0648 \u062A\u0642\u0648\u06CC\u0645 \u0634\u0645\u0633\u06CC.").addText((input) => input.setValue(this.plugin.settings.timeZone).onChange(async (value) => {
       this.plugin.settings.timeZone = value.trim() || "Asia/Tehran";
       await this.plugin.saveSettings();
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u067E\u0648\u0634\u0647 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627\u06CC \u0631\u0648\u0632\u0627\u0646\u0647 (Daily Notes Folder)").setDesc("\u0645\u0633\u06CC\u0631 \u067E\u0648\u0634\u0647 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627\u06CC \u0631\u0648\u0632\u0627\u0646\u0647 \u062C\u0647\u062A \u067E\u06CC\u0648\u0646\u062F \u062E\u0648\u062F\u06A9\u0627\u0631 \u062A\u0633\u06A9\u200C\u0647\u0627 \u0648 \u0628\u0644\u0648\u06A9\u200C\u0647\u0627\u06CC \u0639\u0627\u062F\u062A.").addText((input) => input.setValue(this.plugin.settings.dailyNoteFolder).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u067E\u0648\u0634\u0647 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627\u06CC \u0631\u0648\u0632\u0627\u0646\u0647 (Daily Notes Folder)").setDesc("\u0645\u0633\u06CC\u0631 \u067E\u0648\u0634\u0647 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627\u06CC \u0631\u0648\u0632\u0627\u0646\u0647 \u062C\u0647\u062A \u067E\u06CC\u0648\u0646\u062F \u062E\u0648\u062F\u06A9\u0627\u0631 \u062A\u0633\u06A9\u200C\u0647\u0627 \u0648 \u0628\u0644\u0648\u06A9\u200C\u0647\u0627\u06CC \u0639\u0627\u062F\u062A.").addText((input) => input.setValue(this.plugin.settings.dailyNoteFolder).onChange(async (value) => {
       this.plugin.settings.dailyNoteFolder = value.trim();
       await this.plugin.saveSettings();
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u{1F5C2}\uFE0F \u062A\u0628\u200C\u0647\u0627\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631 (Workspace Tabs)").setHeading().setDesc("\u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F \u06A9\u062F\u0627\u0645 \u0646\u0645\u0627\u0647\u0627 \u062F\u0631 \u0646\u0648\u0627\u0631 \u0628\u0627\u0644\u0627\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631 \u062A\u06CC\u06A9\u200C\u062A\u06CC\u06A9 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u0646\u062F.");
+    new import_obsidian49.Setting(containerEl).setName("\u{1F5C2}\uFE0F \u062A\u0628\u200C\u0647\u0627\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631 (Workspace Tabs)").setHeading().setDesc("\u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F \u06A9\u062F\u0627\u0645 \u0646\u0645\u0627\u0647\u0627 \u062F\u0631 \u0646\u0648\u0627\u0631 \u0628\u0627\u0644\u0627\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631 \u062A\u06CC\u06A9\u200C\u062A\u06CC\u06A9 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u0646\u062F.");
     for (const tab of WORKSPACE_NAV_TABS) {
-      new import_obsidian48.Setting(containerEl).setName(`\u0646\u0645\u0627\u06CC\u0634 \u062A\u0628 \xAB${tab.label}\xBB`).setDesc(`\u0641\u0639\u0627\u0644 \u06CC\u0627 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u06A9\u0631\u062F\u0646 \u0646\u0645\u0627\u06CC\u0634 \u062A\u0628 ${tab.label} \u062F\u0631 \u0646\u0648\u0627\u0631 \u0646\u0627\u0648\u0628\u0631\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631.`).addToggle((toggle) => toggle.setValue(this.plugin.settings.enabledWorkspaceTabs?.[tab.id] !== false).onChange(async (value) => {
+      new import_obsidian49.Setting(containerEl).setName(`\u0646\u0645\u0627\u06CC\u0634 \u062A\u0628 \xAB${tab.label}\xBB`).setDesc(`\u0641\u0639\u0627\u0644 \u06CC\u0627 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u06A9\u0631\u062F\u0646 \u0646\u0645\u0627\u06CC\u0634 \u062A\u0628 ${tab.label} \u062F\u0631 \u0646\u0648\u0627\u0631 \u0646\u0627\u0648\u0628\u0631\u06CC \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631.`).addToggle((toggle) => toggle.setValue(this.plugin.settings.enabledWorkspaceTabs?.[tab.id] !== false).onChange(async (value) => {
         this.plugin.settings.enabledWorkspaceTabs = {
           ...this.plugin.settings.enabledWorkspaceTabs ?? {},
           [tab.id]: value
@@ -17085,20 +17277,20 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
         });
       }));
     }
-    new import_obsidian48.Setting(containerEl).setName("\u{1F514} \u06CC\u0627\u062F\u0622\u0648\u0631\u0647\u0627 \u0648 \u0632\u0646\u06AF \u0647\u0634\u062F\u0627\u0631 (Reminders & Alerts)").setHeading();
-    new import_obsidian48.Setting(containerEl).setName("\u06CC\u0627\u062F\u0622\u0648\u0631\u0647\u0627\u06CC \u0633\u0631\u0631\u0633\u06CC\u062F \u062A\u0633\u06A9\u200C\u0647\u0627 (Due Reminders)").setDesc("\u0628\u0631\u0631\u0633\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u0648\u0639\u062F \u0633\u0631\u0631\u0633\u06CC\u062F \u062A\u0633\u06A9\u200C\u0647\u0627 \u0648 \u0646\u0645\u0627\u06CC\u0634 \u0646\u0648\u062A\u06CC\u0641\u06CC\u06A9\u06CC\u0634\u0646 \u0628\u0627 \u0642\u0627\u0628\u0644\u06CC\u062A \u0627\u0646\u062C\u0627\u0645 \u06CC\u0627 \u062A\u0639\u0648\u06CC\u0642 (Snooze).").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableDueReminders !== false).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u{1F514} \u06CC\u0627\u062F\u0622\u0648\u0631\u0647\u0627 \u0648 \u0632\u0646\u06AF \u0647\u0634\u062F\u0627\u0631 (Reminders & Alerts)").setHeading();
+    new import_obsidian49.Setting(containerEl).setName("\u06CC\u0627\u062F\u0622\u0648\u0631\u0647\u0627\u06CC \u0633\u0631\u0631\u0633\u06CC\u062F \u062A\u0633\u06A9\u200C\u0647\u0627 (Due Reminders)").setDesc("\u0628\u0631\u0631\u0633\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u0648\u0639\u062F \u0633\u0631\u0631\u0633\u06CC\u062F \u062A\u0633\u06A9\u200C\u0647\u0627 \u0648 \u0646\u0645\u0627\u06CC\u0634 \u0646\u0648\u062A\u06CC\u0641\u06CC\u06A9\u06CC\u0634\u0646 \u0628\u0627 \u0642\u0627\u0628\u0644\u06CC\u062A \u0627\u0646\u062C\u0627\u0645 \u06CC\u0627 \u062A\u0639\u0648\u06CC\u0642 (Snooze).").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableDueReminders !== false).onChange(async (value) => {
       this.plugin.settings.enableDueReminders = value;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u0635\u062F\u0627\u06CC \u0632\u0646\u06AF \u0647\u0634\u062F\u0627\u0631 (Audio Chime)").setDesc("\u067E\u062E\u0634 \u0635\u062F\u0627\u06CC \u0632\u0646\u06AF \u0647\u0646\u06AF\u0627\u0645 \u0633\u0631\u0631\u0633\u06CC\u062F \u062A\u0633\u06A9 \u06CC\u0627 \u067E\u0627\u06CC\u0627\u0646 \u062A\u0627\u06CC\u0645\u0631 \u062A\u0645\u0631\u06A9\u0632 \u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648.").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableReminderChime !== false).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u0635\u062F\u0627\u06CC \u0632\u0646\u06AF \u0647\u0634\u062F\u0627\u0631 (Audio Chime)").setDesc("\u067E\u062E\u0634 \u0635\u062F\u0627\u06CC \u0632\u0646\u06AF \u0647\u0646\u06AF\u0627\u0645 \u0633\u0631\u0631\u0633\u06CC\u062F \u062A\u0633\u06A9 \u06CC\u0627 \u067E\u0627\u06CC\u0627\u0646 \u062A\u0627\u06CC\u0645\u0631 \u062A\u0645\u0631\u06A9\u0632 \u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648.").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableReminderChime !== false).onChange(async (value) => {
       this.plugin.settings.enableReminderChime = value;
       await this.plugin.saveSettings();
     })).addButton((btn) => btn.setButtonText("\u062A\u0633\u062A \u0635\u062F\u0627\u06CC \u0632\u0646\u06AF \u{1F514}").onClick(() => {
       this.plugin.reminderService?.playReminderChime();
-      new import_obsidian48.Notice("\u0635\u062F\u0627\u06CC \u0632\u0646\u06AF \u0647\u0634\u062F\u0627\u0631 \u067E\u062E\u0634 \u0634\u062F \u{1F514}");
+      new import_obsidian49.Notice("\u0635\u062F\u0627\u06CC \u0632\u0646\u06AF \u0647\u0634\u062F\u0627\u0631 \u067E\u062E\u0634 \u0634\u062F \u{1F514}");
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u{1F4DD} \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627 \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC Markdown (Markdown Integration)").setHeading();
-    new import_obsidian48.Setting(containerEl).setName("\u062A\u06AF \u0686\u06A9\u200C\u0628\u0627\u06A9\u0633 TickTick").setDesc("\u0686\u06A9\u200C\u0628\u0627\u06A9\u0633\u200C\u0647\u0627\u06CC \u062F\u0627\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062A\u06AF \u062F\u0631 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627 \u0627\u0628\u062A\u062F\u0627 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0634\u062F\u0647 \u0648 \u0628\u0627 \u0627\u0639\u0645\u0627\u0644 \u0628\u0647 \u062A\u0633\u06A9 TickTick \u0645\u062A\u0635\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.").addText((input) => {
+    new import_obsidian49.Setting(containerEl).setName("\u{1F4DD} \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627 \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC Markdown (Markdown Integration)").setHeading();
+    new import_obsidian49.Setting(containerEl).setName("\u062A\u06AF \u0686\u06A9\u200C\u0628\u0627\u06A9\u0633 TickTick").setDesc("\u0686\u06A9\u200C\u0628\u0627\u06A9\u0633\u200C\u0647\u0627\u06CC \u062F\u0627\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062A\u06AF \u062F\u0631 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627 \u0627\u0628\u062A\u062F\u0627 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0634\u062F\u0647 \u0648 \u0628\u0627 \u0627\u0639\u0645\u0627\u0644 \u0628\u0647 \u062A\u0633\u06A9 TickTick \u0645\u062A\u0635\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.").addText((input) => {
       input.setValue(this.plugin.settings.checkboxImportTag).onChange(async (value) => {
         this.plugin.settings.checkboxImportTag = value.trim().replace(/^#/, "") || "ticktick";
         await this.plugin.saveSettings();
@@ -17118,12 +17310,12 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
         button.setDisabled(false);
       }
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u0627\u0646\u062A\u0642\u0627\u0644 TickTick Notes").setDesc("\u0641\u0648\u0644\u062F\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0633\u0627\u0632\u06CC \u0646\u0648\u062A\u200C\u0647\u0627\u06CC TickTick \u062F\u0631 \u0627\u0628\u0632\u06CC\u062F\u06CC\u0646 (\u0628\u062F\u0648\u0646 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F).").addText((input) => input.setValue(this.plugin.settings.ticktickNotesFolder).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u0627\u0646\u062A\u0642\u0627\u0644 TickTick Notes").setDesc("\u0641\u0648\u0644\u062F\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0633\u0627\u0632\u06CC \u0646\u0648\u062A\u200C\u0647\u0627\u06CC TickTick \u062F\u0631 \u0627\u0628\u0632\u06CC\u062F\u06CC\u0646 (\u0628\u062F\u0648\u0646 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F).").addText((input) => input.setValue(this.plugin.settings.ticktickNotesFolder).onChange(async (value) => {
       this.plugin.settings.ticktickNotesFolder = value.trim().replace(/^\/+|\/+$/g, "") || "TickTick Notes";
       await this.plugin.saveSettings();
     })).addButton((button) => button.setButtonText("\u0627\u0646\u062A\u062E\u0627\u0628 \u0648 \u0627\u0646\u062A\u0642\u0627\u0644 Note\u0647\u0627").onClick(() => void this.plugin.previewTickTickNotes()));
-    new import_obsidian48.Setting(containerEl).setName("\u{1F4BE} \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u06AF\u06CC\u0631\u06CC \u0648 \u06AF\u0632\u0627\u0631\u0634\u200C\u0647\u0627 (Backups & Storage)").setHeading();
-    new import_obsidian48.Setting(containerEl).setName("\u0641\u0636\u0627\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u0654 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646").setDesc(`\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627 \u0628\u0647 \u0645\u062F\u062A \u06F1\u06F0 \u0631\u0648\u0632 \u062A\u0642\u0648\u06CC\u0645\u06CC \u0648 \u062D\u062F\u0627\u06A9\u062B\u0631 \u0628\u0647 \u062A\u0639\u062F\u0627\u062F \u062A\u0639\u06CC\u06CC\u0646\u200C\u0634\u062F\u0647 \u062F\u0631 \u0645\u0633\u06CC\u0631 /.ticktick/ \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0622\u062E\u0631\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634: ${this.plugin.managedStorageReport()}`).addButton((button) => button.setButtonText("\u0645\u0634\u0627\u0647\u062F\u0647 \u0622\u062E\u0631\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634").onClick(async () => {
+    new import_obsidian49.Setting(containerEl).setName("\u{1F4BE} \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u06AF\u06CC\u0631\u06CC \u0648 \u06AF\u0632\u0627\u0631\u0634\u200C\u0647\u0627 (Backups & Storage)").setHeading();
+    new import_obsidian49.Setting(containerEl).setName("\u0641\u0636\u0627\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u0654 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646").setDesc(`\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627 \u0628\u0647 \u0645\u062F\u062A \u06F1\u06F0 \u0631\u0648\u0632 \u062A\u0642\u0648\u06CC\u0645\u06CC \u0648 \u062D\u062F\u0627\u06A9\u062B\u0631 \u0628\u0647 \u062A\u0639\u062F\u0627\u062F \u062A\u0639\u06CC\u06CC\u0646\u200C\u0634\u062F\u0647 \u062F\u0631 \u0645\u0633\u06CC\u0631 /.ticktick/ \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0622\u062E\u0631\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634: ${this.plugin.managedStorageReport()}`).addButton((button) => button.setButtonText("\u0645\u0634\u0627\u0647\u062F\u0647 \u0622\u062E\u0631\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634").onClick(async () => {
       button.setDisabled(true);
       try {
         new ManagedReportModal(this.app, await this.plugin.latestManagedReport()).open();
@@ -17131,47 +17323,47 @@ var TickTickBridgeSettings = class extends import_obsidian48.PluginSettingTab {
         button.setDisabled(false);
       }
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u062D\u062F\u0627\u06A9\u062B\u0631 \u0627\u0633\u0646\u067E\u200C\u0634\u0627\u062A\u200C\u0647\u0627\u06CC \u0642\u0628\u0644\u06CC \u06A9\u0634 (maxCacheSnapshots)").setDesc("\u062A\u0639\u062F\u0627\u062F \u062D\u062F\u0627\u06A9\u062B\u0631 \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0642\u0628\u0644\u06CC full-cache.json.previous-* \u062F\u0631 \u067E\u0648\u0634\u0647\u0654 .ticktick/cache/ (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u06F5).").addText((input) => input.setPlaceholder("5").setValue(String(this.plugin.settings.maxCacheSnapshots ?? 5)).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u062D\u062F\u0627\u06A9\u062B\u0631 \u0627\u0633\u0646\u067E\u200C\u0634\u0627\u062A\u200C\u0647\u0627\u06CC \u0642\u0628\u0644\u06CC \u06A9\u0634 (maxCacheSnapshots)").setDesc("\u062A\u0639\u062F\u0627\u062F \u062D\u062F\u0627\u06A9\u062B\u0631 \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0642\u0628\u0644\u06CC full-cache.json.previous-* \u062F\u0631 \u067E\u0648\u0634\u0647\u0654 .ticktick/cache/ (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u06F5).").addText((input) => input.setPlaceholder("5").setValue(String(this.plugin.settings.maxCacheSnapshots ?? 5)).onChange(async (value) => {
       const parsed = Number.parseInt(value.trim(), 10);
       if (Number.isNaN(parsed)) return;
       this.plugin.settings.maxCacheSnapshots = Math.max(0, Math.min(50, parsed));
       await this.plugin.saveSettings();
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u062D\u062F\u0627\u06A9\u062B\u0631 \u062A\u0639\u062F\u0627\u062F \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 (maxBackupCount)").setDesc("\u0633\u0642\u0641 \u062A\u0639\u062F\u0627\u062F \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u062F\u0631 \u067E\u0648\u0634\u0647\u0654 .ticktick/backups/ \u062F\u0631 \u06A9\u0646\u0627\u0631 \u0633\u06CC\u0627\u0633\u062A \u06F1\u06F0 \u0631\u0648\u0632\u0647 (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u06F1\u06F0\u06F0).").addText((input) => input.setPlaceholder("100").setValue(String(this.plugin.settings.maxBackupCount ?? 100)).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u062D\u062F\u0627\u06A9\u062B\u0631 \u062A\u0639\u062F\u0627\u062F \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 (maxBackupCount)").setDesc("\u0633\u0642\u0641 \u062A\u0639\u062F\u0627\u062F \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u062F\u0631 \u067E\u0648\u0634\u0647\u0654 .ticktick/backups/ \u062F\u0631 \u06A9\u0646\u0627\u0631 \u0633\u06CC\u0627\u0633\u062A \u06F1\u06F0 \u0631\u0648\u0632\u0647 (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636: \u06F1\u06F0\u06F0).").addText((input) => input.setPlaceholder("100").setValue(String(this.plugin.settings.maxBackupCount ?? 100)).onChange(async (value) => {
       const parsed = Number.parseInt(value.trim(), 10);
       if (Number.isNaN(parsed)) return;
       this.plugin.settings.maxBackupCount = Math.max(10, Math.min(2e3, parsed));
       await this.plugin.saveSettings();
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u0627\u0646\u062A\u0642\u0627\u0644 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC \u0631\u06CC\u0634\u0647 Vault").setDesc("\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC ticktick-backup-*.csv \u062F\u0631 \u0631\u06CC\u0634\u0647 \u0648\u0627\u0644\u062A \u0631\u0627 \u0628\u0647 \u0633\u0627\u062E\u062A\u0627\u0631 \u0627\u0645\u0646 \u062C\u062F\u06CC\u062F \u0645\u0646\u062A\u0642\u0644 \u0645\u06CC\u200C\u06A9\u0646\u062F.").addButton((button) => button.setButtonText("\u0627\u0646\u062A\u0642\u0627\u0644 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC").onClick(async () => {
+    new import_obsidian49.Setting(containerEl).setName("\u0627\u0646\u062A\u0642\u0627\u0644 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC \u0631\u06CC\u0634\u0647 Vault").setDesc("\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC ticktick-backup-*.csv \u062F\u0631 \u0631\u06CC\u0634\u0647 \u0648\u0627\u0644\u062A \u0631\u0627 \u0628\u0647 \u0633\u0627\u062E\u062A\u0627\u0631 \u0627\u0645\u0646 \u062C\u062F\u06CC\u062F \u0645\u0646\u062A\u0642\u0644 \u0645\u06CC\u200C\u06A9\u0646\u062F.").addButton((button) => button.setButtonText("\u0627\u0646\u062A\u0642\u0627\u0644 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC").onClick(async () => {
       button.setDisabled(true);
       try {
         const files = await this.plugin.previewLegacyRootBackups();
         const size = files.reduce((total, file) => total + file.size, 0);
         if (!files.length) {
-          new import_obsidian48.Notice("\u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0642\u062F\u06CC\u0645\u06CC \u062F\u0631 \u0631\u06CC\u0634\u0647 \u0648\u0627\u0644\u062A \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
+          new import_obsidian49.Notice("\u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0642\u062F\u06CC\u0645\u06CC \u062F\u0631 \u0631\u06CC\u0634\u0647 \u0648\u0627\u0644\u062A \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
           return;
         }
         const confirmed = await new LegacyBackupMigrationModal(this.app, files.length, size).openAndWait();
         if (!confirmed) return;
         const result = await this.plugin.migrateLegacyRootBackups();
-        new import_obsidian48.Notice(`${result.migrated.length} \u0627\u0632 ${result.sources.length} \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0642\u062F\u06CC\u0645\u06CC \u0645\u0646\u062A\u0642\u0644 \u0634\u062F.`);
+        new import_obsidian49.Notice(`${result.migrated.length} \u0627\u0632 ${result.sources.length} \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0642\u062F\u06CC\u0645\u06CC \u0645\u0646\u062A\u0642\u0644 \u0634\u062F.`);
         this.display();
       } finally {
         button.setDisabled(false);
       }
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u{1F9EA} \u0642\u0627\u0628\u0644\u06CC\u062A\u200C\u0647\u0627\u06CC \u067E\u06CC\u0634\u0631\u0641\u062A\u0647 \u0648 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC (Experimental)").setHeading();
-    new import_obsidian48.Setting(containerEl).setName("\u0646\u0648\u0634\u062A\u0646 \u062F\u0631 \u0633\u0627\u062E\u062A\u0627\u0631 \u0632\u06CC\u0631\u062A\u0633\u06A9\u200C\u0647\u0627 \u0648 \u0633\u0644\u0633\u0644\u0647\u200C\u0645\u0631\u0627\u062A\u0628").setDesc("\u0647\u0634\u062F\u0627\u0631: API \u0631\u0633\u0645\u06CC TickTick \u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A \u0632\u06CC\u0631\u062A\u0633\u06A9 \u0628\u0647 \u0635\u0648\u0631\u062A \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC \u0627\u0633\u062A. \u062F\u0631 \u062D\u0627\u0644\u062A \u067E\u06CC\u0634\u200C\u0641\u0631\u0636 \u0646\u0645\u0627\u06CC\u0634 \u0632\u06CC\u0631\u062A\u0633\u06A9\u200C\u0647\u0627 \u0641\u0642\u0637\u200C\u062E\u0648\u0627\u0646\u062F\u0646\u06CC \u0627\u0633\u062A.").addToggle((toggle) => toggle.setValue(Boolean(this.plugin.settings.experimentalHierarchyWrites)).onChange(async (value) => {
+    new import_obsidian49.Setting(containerEl).setName("\u{1F9EA} \u0642\u0627\u0628\u0644\u06CC\u062A\u200C\u0647\u0627\u06CC \u067E\u06CC\u0634\u0631\u0641\u062A\u0647 \u0648 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC (Experimental)").setHeading();
+    new import_obsidian49.Setting(containerEl).setName("\u0646\u0648\u0634\u062A\u0646 \u062F\u0631 \u0633\u0627\u062E\u062A\u0627\u0631 \u0632\u06CC\u0631\u062A\u0633\u06A9\u200C\u0647\u0627 \u0648 \u0633\u0644\u0633\u0644\u0647\u200C\u0645\u0631\u0627\u062A\u0628").setDesc("\u0647\u0634\u062F\u0627\u0631: API \u0631\u0633\u0645\u06CC TickTick \u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A \u0632\u06CC\u0631\u062A\u0633\u06A9 \u0628\u0647 \u0635\u0648\u0631\u062A \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC \u0627\u0633\u062A. \u062F\u0631 \u062D\u0627\u0644\u062A \u067E\u06CC\u0634\u200C\u0641\u0631\u0636 \u0646\u0645\u0627\u06CC\u0634 \u0632\u06CC\u0631\u062A\u0633\u06A9\u200C\u0647\u0627 \u0641\u0642\u0637\u200C\u062E\u0648\u0627\u0646\u062F\u0646\u06CC \u0627\u0633\u062A.").addToggle((toggle) => toggle.setValue(Boolean(this.plugin.settings.experimentalHierarchyWrites)).onChange(async (value) => {
       this.plugin.settings.experimentalHierarchyWrites = value;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian48.Setting(containerEl).setName("\u0642\u0641\u0644 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A\u200C\u0647\u0627").setDesc("\u0628\u0631\u0627\u06CC \u062D\u0641\u0638 \u06CC\u06A9\u067E\u0627\u0631\u0686\u06AF\u06CC \u0622\u06CC\u062A\u0645\u200C\u0647\u0627\u06CC \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A \u0628\u0627 \u0633\u0631\u0648\u0631.").addToggle((toggle) => toggle.setValue(this.plugin.settings.experimentalChecklistReadOnly).setDisabled(true));
+    new import_obsidian49.Setting(containerEl).setName("\u0642\u0641\u0644 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A\u200C\u0647\u0627").setDesc("\u0628\u0631\u0627\u06CC \u062D\u0641\u0638 \u06CC\u06A9\u067E\u0627\u0631\u0686\u06AF\u06CC \u0622\u06CC\u062A\u0645\u200C\u0647\u0627\u06CC \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A \u0628\u0627 \u0633\u0631\u0648\u0631.").addToggle((toggle) => toggle.setValue(this.plugin.settings.experimentalChecklistReadOnly).setDisabled(true));
   }
 };
 
 // src/obsidian/main.ts
-var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
+var TickTickBridgePlugin = class extends import_obsidian50.Plugin {
   settings = DEFAULT_SETTINGS;
   cache = { savedAt: "", tasks: [], projects: [], projectBoards: {}, habits: [], habitCheckins: {}, pending: [], conflicts: [], rateLimitedUntil: 0 };
   habitCheckinCache = /* @__PURE__ */ new Map();
@@ -17290,9 +17482,9 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       });
       const md = formatMorningBriefingMarkdown(briefing, { jalaliDateStr: jalaliDate });
       element.empty();
-      const child = new import_obsidian49.MarkdownRenderChild(element);
+      const child = new import_obsidian50.MarkdownRenderChild(element);
       context.addChild(child);
-      await import_obsidian49.MarkdownRenderer.render(this.app, md, element, context.sourcePath, child);
+      await import_obsidian50.MarkdownRenderer.render(this.app, md, element, context.sourcePath, child);
     });
     this.registerEditorSuggest(new TickTickEditorSuggest(this.app, this));
     this.configurePanelMenuRibbonIcon();
@@ -17314,6 +17506,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     this.addCommand({ id: "open-pomodoro-timer", name: "\u062A\u0627\u06CC\u0645\u0631 \u062A\u0645\u0631\u06A9\u0632 \u0639\u0645\u06CC\u0642 \u0648 \u067E\u0648\u0645\u0648\u062F\u0648\u0631\u0648 (Open Pomodoro timer)", callback: () => this.openPomodoroModal() });
     this.addCommand({ id: "open-task-templates", name: "\u0642\u0627\u0644\u0628\u200C\u0647\u0627\u06CC \u062A\u0633\u06A9 (Open Task Templates)", callback: () => this.openTaskTemplatesModal() });
     this.addCommand({ id: "open-countdowns", name: "\u0634\u0645\u0627\u0631\u0634 \u0645\u0639\u06A9\u0648\u0633 \u0631\u0648\u06CC\u062F\u0627\u062F\u0647\u0627 (Open Countdowns)", callback: () => this.openCountdownModal() });
+    this.addCommand({ id: "open-sticky-notes", name: "\u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627\u06CC \u0633\u0631\u06CC\u0639 (Open Sticky Notes)", callback: () => this.openStickyNotesModal() });
     this.addCommand({ id: "open-ticktick-sync-center", name: "\u0645\u0631\u06A9\u0632 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0648 \u062A\u0639\u0627\u0631\u0636\u200C\u0647\u0627 (Open Sync Center)", callback: () => this.openControlPage("sync") });
     this.addCommand({ id: "preview-ticktick-notes", name: "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0627\u0646\u062A\u0642\u0627\u0644 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627 (Preview Notes Import)", callback: () => this.openControlPage("notes") });
     this.addCommand({ id: "review-local-habits", name: "\u0645\u0631\u0648\u0631 \u0648 \u0645\u0627\u06CC\u06AF\u0631\u06CC\u0634\u0646 \u0639\u0627\u062F\u062A\u200C\u0647\u0627\u06CC \u0645\u062D\u0644\u06CC (Review Local Habits)", callback: () => this.openLocalHabitReviewModal() });
@@ -17331,7 +17524,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     this.addCommand({ id: "migrate-legacy-root-backups", name: "\u0627\u0646\u062A\u0642\u0627\u0644 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0628\u06A9\u0627\u067E \u0642\u062F\u06CC\u0645\u06CC \u0628\u0647 \u067E\u0648\u0634\u0647 \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647 (.ticktick/backups/)", callback: () => void this.migrateLegacyRootBackups() });
     this.addCommand({ id: "open-managed-reports", name: "\u0645\u0634\u0627\u0647\u062F\u0647 \u06AF\u0632\u0627\u0631\u0634 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u200C\u06AF\u06CC\u0631\u06CC \u0648 \u0630\u062E\u06CC\u0631\u0647\u200C\u0633\u0627\u0632\u06CC TickTick", callback: () => this.openControlPage("reports") });
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file instanceof import_obsidian49.TFile && file.extension === "md") this.queueTaggedCheckboxImport(file);
+      if (file instanceof import_obsidian50.TFile && file.extension === "md") this.queueTaggedCheckboxImport(file);
     }));
     this.configureAutomaticSync();
     this.timeblockStatusBarItem = this.addStatusBarItem();
@@ -17417,12 +17610,12 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
   }
   async previewMarkdownSync(quiet = false, files) {
     const result = await this.markdownSync.preview(files);
-    if (!quiet) new import_obsidian49.Notice(`\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 Markdown sync: \u0627\u06CC\u062C\u0627\u062F ${result.create}\u060C \u0627\u0631\u0633\u0627\u0644 ${result.push}\u060C \u062F\u0631\u06CC\u0627\u0641\u062A ${result.pull}\u060C \u062A\u0639\u0627\u0631\u0636 ${result.conflict}\u060C \u0642\u0631\u0646\u0637\u06CC\u0646\u0647 ${result.quarantine}.`);
+    if (!quiet) new import_obsidian50.Notice(`\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 Markdown sync: \u0627\u06CC\u062C\u0627\u062F ${result.create}\u060C \u0627\u0631\u0633\u0627\u0644 ${result.push}\u060C \u062F\u0631\u06CC\u0627\u0641\u062A ${result.pull}\u060C \u062A\u0639\u0627\u0631\u0636 ${result.conflict}\u060C \u0642\u0631\u0646\u0637\u06CC\u0646\u0647 ${result.quarantine}.`);
     return result;
   }
   async applyMarkdownSync() {
     const result = await this.markdownSync.apply();
-    new import_obsidian49.Notice(`\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u062F: ${result.applied} \u062A\u063A\u06CC\u06CC\u0631. \u062A\u0639\u0627\u0631\u0636/\u0642\u0631\u0646\u0637\u06CC\u0646\u0647: ${result.conflict + result.quarantine}.`);
+    new import_obsidian50.Notice(`\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u062F: ${result.applied} \u062A\u063A\u06CC\u06CC\u0631. \u062A\u0639\u0627\u0631\u0636/\u0642\u0631\u0646\u0637\u06CC\u0646\u0647: ${result.conflict + result.quarantine}.`);
     return result;
   }
   async openMarkdownSyncConflicts() {
@@ -17432,11 +17625,11 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       if (actionable) {
         const choice = await new MarkdownConflictModal(this.app, actionable).openAndWait();
         await this.markdownSync.resolve(actionable, choice);
-        new import_obsidian49.Notice("\u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u0645\u0627 \u062B\u0628\u062A \u0634\u062F\u061B \u06AF\u0632\u0627\u0631\u0634 \u062F\u0631 /.ticktick/reports/ \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.");
-      } else new import_obsidian49.Notice(`${conflicts.length} \u0645\u0648\u0631\u062F Markdown \u062F\u0631 \u0642\u0631\u0646\u0637\u06CC\u0646\u0647 \u0627\u0633\u062A\u061B \u062C\u0632\u0626\u06CC\u0627\u062A \u062F\u0631 \u06AF\u0632\u0627\u0631\u0634 /.ticktick/reports/ \u062B\u0628\u062A \u0634\u062F\u0647 \u0627\u0633\u062A.`);
+        new import_obsidian50.Notice("\u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u0645\u0627 \u062B\u0628\u062A \u0634\u062F\u061B \u06AF\u0632\u0627\u0631\u0634 \u062F\u0631 /.ticktick/reports/ \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.");
+      } else new import_obsidian50.Notice(`${conflicts.length} \u0645\u0648\u0631\u062F Markdown \u062F\u0631 \u0642\u0631\u0646\u0637\u06CC\u0646\u0647 \u0627\u0633\u062A\u061B \u062C\u0632\u0626\u06CC\u0627\u062A \u062F\u0631 \u06AF\u0632\u0627\u0631\u0634 /.ticktick/reports/ \u062B\u0628\u062A \u0634\u062F\u0647 \u0627\u0633\u062A.`);
     }
     if (this.cache.conflicts.length) new PendingMutationConflictModal(this.app, this.cache.conflicts, (operation, choice) => this.resolveQueuedConflict(operation, choice)).open();
-    else if (!conflicts.length) new import_obsidian49.Notice("\u062A\u0639\u0627\u0631\u0636\u06CC \u0628\u0631\u0627\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F.");
+    else if (!conflicts.length) new import_obsidian50.Notice("\u062A\u0639\u0627\u0631\u0636\u06CC \u0628\u0631\u0627\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F.");
     return conflicts;
   }
   async resolveQueuedConflict(operation, choice) {
@@ -17444,17 +17637,17 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     if (choice === "retry") this.cache.pending.push({ ...operation, queuedAt: (/* @__PURE__ */ new Date()).toISOString() });
     await this.saveSettings();
     await this.refreshLocalSurfaces();
-    new import_obsidian49.Notice(choice === "retry" ? "\u062A\u063A\u06CC\u06CC\u0631 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0647 \u0635\u0641 \u0627\u0645\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0631\u0641\u062A." : "\u062A\u063A\u06CC\u06CC\u0631 \u0645\u062D\u0644\u06CC \u0627\u0632 \u0635\u0641 \u062A\u0639\u0627\u0631\u0636 \u062D\u0630\u0641 \u0634\u062F.");
+    new import_obsidian50.Notice(choice === "retry" ? "\u062A\u063A\u06CC\u06CC\u0631 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0647 \u0635\u0641 \u0627\u0645\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0631\u0641\u062A." : "\u062A\u063A\u06CC\u06CC\u0631 \u0645\u062D\u0644\u06CC \u0627\u0632 \u0635\u0641 \u062A\u0639\u0627\u0631\u0636 \u062D\u0630\u0641 \u0634\u062F.");
   }
   async repairMarkdownBindings() {
     const result = await this.markdownSync.repairLegacyBindings();
-    new import_obsidian49.Notice(`\u0627\u0633\u06A9\u0646 binding \u0642\u062F\u06CC\u0645\u06CC \u062A\u0645\u0627\u0645 \u0634\u062F\u061B ${result.quarantine} \u0645\u0648\u0631\u062F \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u062F\u0633\u062A\u06CC \u0627\u0633\u062A.`);
+    new import_obsidian50.Notice(`\u0627\u0633\u06A9\u0646 binding \u0642\u062F\u06CC\u0645\u06CC \u062A\u0645\u0627\u0645 \u0634\u062F\u061B ${result.quarantine} \u0645\u0648\u0631\u062F \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u062F\u0633\u062A\u06CC \u0627\u0633\u062A.`);
     return result;
   }
   async previewTickTickNotes() {
     const rows = this.noteImport.preview(this.cache.tasks);
     if (rows.length) new NoteImportModal(this.app, this.noteImport, this.cache.tasks).open();
-    else new import_obsidian49.Notice("Note \u0642\u0627\u0628\u0644\u200C\u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0627 kind: NOTE \u062F\u0631 cache \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.");
+    else new import_obsidian50.Notice("Note \u0642\u0627\u0628\u0644\u200C\u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0627 kind: NOTE \u062F\u0631 cache \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.");
     return rows;
   }
   async importSelectedTickTickNotes(rows) {
@@ -17526,7 +17719,15 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       timeZone: this.settings.timeZone,
       firstWeekday: 6,
       projects: async () => {
-        const baseProjects = (this.cache.projects.length ? this.cache.projects : await this.client().listProjects()) ?? [];
+        const rawProjects = (this.cache.projects.length ? this.cache.projects : await this.client().listProjects()) ?? [];
+        const groupMap = new Map((this.cache.projectGroups ?? []).map((g) => [String(g.id), g.name]));
+        const baseProjects = rawProjects.map((p) => {
+          const gid = String(p.groupId ?? "");
+          if (gid && !p.groupName && groupMap.has(gid)) {
+            return { ...p, groupName: groupMap.get(gid) };
+          }
+          return p;
+        });
         const hasInbox = baseProjects.some((p) => p.isInbox || String(p.id ?? "").toLowerCase() === "inbox" || p.name === "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC" || p.name === "\u0648\u0631\u0648\u062F\u06CC");
         if (!hasInbox) {
           const inboxProject = {
@@ -17540,6 +17741,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
         }
         return baseProjects;
       },
+      tagsMeta: () => this.cache.tagsMeta ?? [],
       createProject: (project) => this.client().createProject(project),
       updateProject: (project) => this.client().updateProject(project),
       deleteProject: (projectId) => this.client().deleteProject(projectId),
@@ -17733,6 +17935,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       tasks: () => this.cache.tasks,
       habits: () => this.cache.habits,
       habitCheckins: () => this.cache.habitCheckins,
+      focusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
       timeZone: this.settings.timeZone,
       refresh: async () => {
         await this.syncNow();
@@ -17783,7 +17986,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       imported++;
     }
     if (changed) await this.app.vault.modify(file, lines.join("\n"));
-    if (imported && !quiet) new import_obsidian49.Notice(`${imported} \u0686\u06A9\u200C\u0628\u0627\u06A9\u0633 \u0628\u0647 TickTick \u0627\u0636\u0627\u0641\u0647 \u0634\u062F.`);
+    if (imported && !quiet) new import_obsidian50.Notice(`${imported} \u0686\u06A9\u200C\u0628\u0627\u06A9\u0633 \u0628\u0647 TickTick \u0627\u0636\u0627\u0641\u0647 \u0634\u062F.`);
     return imported;
   }
   async scheduledCheckboxProjectId() {
@@ -17837,7 +18040,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     this.panelMenuRibbonIcon.addClass("ticktick-bridge-panel-menu-ribbon");
   }
   showPanelMenu(event) {
-    const menu = new import_obsidian49.Menu();
+    const menu = new import_obsidian50.Menu();
     const menuDom = menu.dom;
     menuDom?.addClass("ticktick-bridge-panel-menu");
     menuDom?.setAttribute("dir", "rtl");
@@ -17901,17 +18104,17 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
   }
   setSyncRibbonState(syncing) {
     if (!this.syncRibbonIcon) return;
-    (0, import_obsidian49.setIcon)(this.syncRibbonIcon, syncing ? "loader-circle" : "arrow-down-up");
+    (0, import_obsidian50.setIcon)(this.syncRibbonIcon, syncing ? "loader-circle" : "arrow-down-up");
     this.syncRibbonIcon.toggleClass("is-syncing", syncing);
     this.syncRibbonIcon.setAttribute("aria-label", syncing ? "TickTick Bridge: \u062F\u0631 \u062D\u0627\u0644 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC\u2026" : "TickTick Bridge: \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0628\u0627 TickTick");
   }
   async syncNow({ quiet = false, scheduled = false } = {}) {
     if (this.syncInProgress) {
-      if (!quiet) new import_obsidian49.Notice("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC TickTick \u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645 \u0627\u0633\u062A.");
+      if (!quiet) new import_obsidian50.Notice("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC TickTick \u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645 \u0627\u0633\u062A.");
       return;
     }
     if (Date.now() < this.rateLimitedUntil) {
-      if (!quiet) new import_obsidian49.Notice(`TickTick \u0645\u0648\u0642\u062A\u0627\u064B \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627 \u0631\u0627 \u0645\u062D\u062F\u0648\u062F \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A. \u0627\u0631\u0633\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631\u0647\u0627\u06CC \u0635\u0641\u200C\u0634\u062F\u0647 \u062D\u062F\u0648\u062F ${this.rateLimitWaitSeconds()} \u062B\u0627\u0646\u06CC\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u0634\u0648\u062F.`);
+      if (!quiet) new import_obsidian50.Notice(`TickTick \u0645\u0648\u0642\u062A\u0627\u064B \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627 \u0631\u0627 \u0645\u062D\u062F\u0648\u062F \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A. \u0627\u0631\u0633\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631\u0647\u0627\u06CC \u0635\u0641\u200C\u0634\u062F\u0647 \u062D\u062F\u0648\u062F ${this.rateLimitWaitSeconds()} \u062B\u0627\u0646\u06CC\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u0634\u0648\u062F.`);
       return;
     }
     this.syncInProgress = true;
@@ -17920,18 +18123,18 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       if (!this.settings.apiToken?.trim()) {
         this.authStatus = "needs_auth";
         this.lastAuthErrorMessage = "\u062A\u0648\u06A9\u0646 API \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
-        if (!quiet) new import_obsidian49.Notice("\u26A0\uFE0F \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0627\u062A\u0635\u0627\u0644 \u0645\u062C\u062F\u062F: \u0644\u0637\u0641\u0627\u064B \u0627\u0628\u062A\u062F\u0627 API Token \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0641\u0632\u0648\u0646\u0647 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.", 8e3);
+        if (!quiet) new import_obsidian50.Notice("\u26A0\uFE0F \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0627\u062A\u0635\u0627\u0644 \u0645\u062C\u062F\u062F: \u0644\u0637\u0641\u0627\u064B \u0627\u0628\u062A\u062F\u0627 API Token \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0641\u0632\u0648\u0646\u0647 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.", 8e3);
         return;
       }
       if (!navigator.onLine) {
-        if (!quiet) new import_obsidian49.Notice("\u0622\u0641\u0644\u0627\u06CC\u0646 \u0647\u0633\u062A\u06CC\u062F\u061B \u0627\u0632 \u0646\u0633\u062E\u0647\u0654 \u06A9\u0634 \u0645\u062D\u0644\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.");
+        if (!quiet) new import_obsidian50.Notice("\u0622\u0641\u0644\u0627\u06CC\u0646 \u0647\u0633\u062A\u06CC\u062F\u061B \u0627\u0632 \u0646\u0633\u062E\u0647\u0654 \u06A9\u0634 \u0645\u062D\u0644\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.");
         await this.refreshLocalSurfaces();
         return;
       }
       const day = todayInZone(this.settings.timeZone);
       const pendingFlushed = await this.flushPendingMutations();
       if (!pendingFlushed) {
-        if (!quiet) new import_obsidian49.Notice("\u062A\u063A\u06CC\u06CC\u0631\u0647\u0627 \u062F\u0631 \u0635\u0641 \u0627\u0645\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0645\u0627\u0646\u062F\u0646\u062F\u061B TickTick \u0641\u0639\u0644\u0627\u064B \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0627\u0632\u0647 \u0646\u0645\u06CC\u200C\u067E\u0630\u06CC\u0631\u062F.");
+        if (!quiet) new import_obsidian50.Notice("\u062A\u063A\u06CC\u06CC\u0631\u0647\u0627 \u062F\u0631 \u0635\u0641 \u0627\u0645\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0645\u0627\u0646\u062F\u0646\u062F\u061B TickTick \u0641\u0639\u0644\u0627\u064B \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0627\u0632\u0647 \u0646\u0645\u06CC\u200C\u067E\u0630\u06CC\u0631\u062F.");
         return;
       }
       const refreshed = await this.refreshCacheFromTickTick(day, !scheduled);
@@ -17941,12 +18144,12 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       const habits = this.cachedHabitsForDay(day);
       await this.refreshLocalSurfaces();
       if (!quiet && !refreshed.tasksFresh) {
-        new import_obsidian49.Notice("\u0641\u0647\u0631\u0633\u062A \u062A\u0633\u06A9\u200C\u0647\u0627 \u0627\u0632 TickTick \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u061B \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u06A9\u0634 \u0647\u0646\u0648\u0632 \u0628\u0647\u200C\u0631\u0648\u0632 \u0646\u06CC\u0633\u062A\u0646\u062F. \u0646\u0634\u0633\u062A \u0648\u0628 \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u062F\u0648\u0628\u0627\u0631\u0647 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0628\u0632\u0646.");
+        new import_obsidian50.Notice("\u0641\u0647\u0631\u0633\u062A \u062A\u0633\u06A9\u200C\u0647\u0627 \u0627\u0632 TickTick \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u061B \u062A\u0633\u06A9\u200C\u0647\u0627\u06CC \u06A9\u0634 \u0647\u0646\u0648\u0632 \u0628\u0647\u200C\u0631\u0648\u0632 \u0646\u06CC\u0633\u062A\u0646\u062F. \u0646\u0634\u0633\u062A \u0648\u0628 \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u062F\u0648\u0628\u0627\u0631\u0647 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0628\u0632\u0646.");
       } else if (!quiet && refreshed.remote) {
         const notes = this.cache.tasks.filter((task) => String(task.kind ?? "").toUpperCase() === "NOTE").length;
-        new import_obsidian49.Notice(`\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F: ${this.cache.projects.length} \u0644\u06CC\u0633\u062A\u060C ${this.cache.tasks.length} \u0631\u06A9\u0648\u0631\u062F (${notes} Note) \u0648 ${habits.length} \u0639\u0627\u062F\u062A \u0627\u0645\u0631\u0648\u0632.`);
+        new import_obsidian50.Notice(`\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F: ${this.cache.projects.length} \u0644\u06CC\u0633\u062A\u060C ${this.cache.tasks.length} \u0631\u06A9\u0648\u0631\u062F (${notes} Note) \u0648 ${habits.length} \u0639\u0627\u062F\u062A \u0627\u0645\u0631\u0648\u0632.`);
       } else if (!quiet) {
-        new import_obsidian49.Notice("\u0646\u0633\u062E\u0647\u0654 \u0645\u062D\u0644\u06CC \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B TickTick \u062F\u0627\u062F\u0647\u0654 \u062A\u0627\u0632\u0647\u200C\u0627\u06CC \u0628\u0631\u0646\u06AF\u0631\u062F\u0627\u0646\u062F. \u0627\u062A\u0635\u0627\u0644 \u0648\u0628 \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.");
+        new import_obsidian50.Notice("\u0646\u0633\u062E\u0647\u0654 \u0645\u062D\u0644\u06CC \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B TickTick \u062F\u0627\u062F\u0647\u0654 \u062A\u0627\u0632\u0647\u200C\u0627\u06CC \u0628\u0631\u0646\u06AF\u0631\u062F\u0627\u0646\u062F. \u0627\u062A\u0635\u0627\u0644 \u0648\u0628 \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.");
       }
     } catch (error) {
       if (this.isRateLimitError(error)) {
@@ -17956,9 +18159,9 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       if (this.isAuthError(error)) {
         this.authStatus = "needs_auth";
         this.lastAuthErrorMessage = error instanceof Error ? error.message : "\u062E\u0637\u0627\u06CC \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A";
-        new import_obsidian49.Notice("\u26A0\uFE0F \u062E\u0637\u0627\u06CC \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A TickTick: \u0646\u0634\u0633\u062A \u06CC\u0627 \u062A\u0648\u06A9\u0646 \u0634\u0645\u0627 \u0645\u0646\u0642\u0636\u06CC \u06CC\u0627 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A. \u0644\u0637\u0641\u0627\u064B \u0648\u0627\u0631\u062F \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0641\u0632\u0648\u0646\u0647 \u0634\u062F\u0647 \u0648 \u0645\u062C\u062F\u062F\u0627\u064B \u0644\u0627\u06AF\u06CC\u0646 \u06A9\u0646\u06CC\u062F \u06CC\u0627 \u062A\u0648\u06A9\u0646 \u062C\u062F\u06CC\u062F \u062B\u0628\u062A \u0646\u0645\u0627\u06CC\u06CC\u062F.", 1e4);
+        new import_obsidian50.Notice("\u26A0\uFE0F \u062E\u0637\u0627\u06CC \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A TickTick: \u0646\u0634\u0633\u062A \u06CC\u0627 \u062A\u0648\u06A9\u0646 \u0634\u0645\u0627 \u0645\u0646\u0642\u0636\u06CC \u06CC\u0627 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A. \u0644\u0637\u0641\u0627\u064B \u0648\u0627\u0631\u062F \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0641\u0632\u0648\u0646\u0647 \u0634\u062F\u0647 \u0648 \u0645\u062C\u062F\u062F\u0627\u064B \u0644\u0627\u06AF\u06CC\u0646 \u06A9\u0646\u06CC\u062F \u06CC\u0627 \u062A\u0648\u06A9\u0646 \u062C\u062F\u06CC\u062F \u062B\u0628\u062A \u0646\u0645\u0627\u06CC\u06CC\u062F.", 1e4);
       } else if (!quiet) {
-        new import_obsidian49.Notice(error instanceof Error ? error.message : "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC TickTick \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+        new import_obsidian50.Notice(error instanceof Error ? error.message : "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC TickTick \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
       }
     } finally {
       this.setSyncRibbonState(false);
@@ -18336,7 +18539,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       applyLocal();
       await this.saveSettings();
       await this.refreshLocalSurfaces();
-      new import_obsidian49.Notice("\u0622\u0641\u0644\u0627\u06CC\u0646 \u0647\u0633\u062A\u06CC\u061B \u062A\u063A\u06CC\u06CC\u0631 \u062F\u0631 \u0635\u0641 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.");
+      new import_obsidian50.Notice("\u0622\u0641\u0644\u0627\u06CC\u0646 \u0647\u0633\u062A\u06CC\u061B \u062A\u063A\u06CC\u06CC\u0631 \u062F\u0631 \u0635\u0641 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.");
       return { queued: true };
     }
     if (Date.now() < this.rateLimitedUntil) {
@@ -18344,7 +18547,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       applyLocal();
       await this.saveSettings();
       await this.refreshLocalSurfaces();
-      new import_obsidian49.Notice(`TickTick \u0645\u0648\u0642\u062A\u0627\u064B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u06AF\u0630\u0627\u0634\u062A\u0647 \u0627\u0633\u062A\u061B \u062A\u063A\u06CC\u06CC\u0631 \u0645\u062D\u0644\u06CC \u062D\u0641\u0638 \u0634\u062F \u0648 \u062D\u062F\u0648\u062F ${this.rateLimitWaitSeconds()} \u062B\u0627\u0646\u06CC\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.`);
+      new import_obsidian50.Notice(`TickTick \u0645\u0648\u0642\u062A\u0627\u064B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u06AF\u0630\u0627\u0634\u062A\u0647 \u0627\u0633\u062A\u061B \u062A\u063A\u06CC\u06CC\u0631 \u0645\u062D\u0644\u06CC \u062D\u0641\u0638 \u0634\u062F \u0648 \u062D\u062F\u0648\u062F ${this.rateLimitWaitSeconds()} \u062B\u0627\u0646\u06CC\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.`);
       return { queued: true };
     }
     try {
@@ -18370,7 +18573,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       applyLocal();
       await this.saveSettings();
       await this.refreshLocalSurfaces();
-      new import_obsidian49.Notice(status === 429 ? `TickTick \u0645\u0648\u0642\u062A\u0627\u064B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u06AF\u0630\u0627\u0634\u062A\u0647 \u0627\u0633\u062A\u061B \u062A\u063A\u06CC\u06CC\u0631 \u0645\u062D\u0644\u06CC \u062D\u0641\u0638 \u0634\u062F \u0648 \u062D\u062F\u0648\u062F ${this.rateLimitWaitSeconds()} \u062B\u0627\u0646\u06CC\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.` : "\u0627\u062A\u0635\u0627\u0644 TickTick \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u062A\u063A\u06CC\u06CC\u0631 \u062F\u0631 \u0635\u0641 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.");
+      new import_obsidian50.Notice(status === 429 ? `TickTick \u0645\u0648\u0642\u062A\u0627\u064B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u06AF\u0630\u0627\u0634\u062A\u0647 \u0627\u0633\u062A\u061B \u062A\u063A\u06CC\u06CC\u0631 \u0645\u062D\u0644\u06CC \u062D\u0641\u0638 \u0634\u062F \u0648 \u062D\u062F\u0648\u062F ${this.rateLimitWaitSeconds()} \u062B\u0627\u0646\u06CC\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.` : "\u0627\u062A\u0635\u0627\u0644 TickTick \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u062A\u063A\u06CC\u06CC\u0631 \u062F\u0631 \u0635\u0641 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.");
       return { queued: true };
     }
   }
@@ -18397,7 +18600,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
         const status = Number(error?.status ?? 0);
         if (status > 0 && status < 500 && status !== 429) {
           this.cache.conflicts.push(operation);
-          new import_obsidian49.Notice("\u06CC\u06A9 \u062A\u063A\u06CC\u06CC\u0631 \u0622\u0641\u0644\u0627\u06CC\u0646 \u0628\u0627 \u0646\u0633\u062E\u0647\u0654 TickTick \u062A\u062F\u0627\u062E\u0644 \u062F\u0627\u0634\u062A \u0648 \u0627\u0631\u0633\u0627\u0644 \u0646\u0634\u062F.");
+          new import_obsidian50.Notice("\u06CC\u06A9 \u062A\u063A\u06CC\u06CC\u0631 \u0622\u0641\u0644\u0627\u06CC\u0646 \u0628\u0627 \u0646\u0633\u062E\u0647\u0654 TickTick \u062A\u062F\u0627\u062E\u0644 \u062F\u0627\u0634\u062A \u0648 \u0627\u0631\u0633\u0627\u0644 \u0646\u0634\u062F.");
         } else {
           if (status === 429) this.deferForRateLimit(error);
           remaining.push(...this.cache.pending.slice(index));
@@ -18565,7 +18768,24 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
         });
       },
       (projId) => this.getProjectColumns(projId),
-      this.subtaskActionsForEditor()
+      this.subtaskActionsForEditor(),
+      async (tplDraft) => {
+        const current = Array.isArray(this.settings.taskTemplates) ? this.settings.taskTemplates : [];
+        this.settings.taskTemplates = [
+          ...current,
+          {
+            id: crypto.randomUUID(),
+            name: tplDraft.title || "\u0642\u0627\u0644\u0628 \u0628\u062F\u0648\u0646 \u0646\u0627\u0645",
+            title: tplDraft.title || "\u0642\u0627\u0644\u0628 \u0628\u062F\u0648\u0646 \u0646\u0627\u0645",
+            desc: tplDraft.desc,
+            projectId: tplDraft.projectId,
+            priority: tplDraft.priority,
+            tags: tplDraft.tags,
+            repeatFlag: tplDraft.repeatFlag ?? null
+          }
+        ];
+        await this.saveSettings();
+      }
     );
     if (!draft) return null;
     return this.createTask(toTaskPayload(draft, this.settings.timeZone));
@@ -18610,7 +18830,24 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
         });
       },
       (projId) => this.getProjectColumns(projId),
-      this.subtaskActionsForEditor()
+      this.subtaskActionsForEditor(),
+      async (tplDraft) => {
+        const current2 = Array.isArray(this.settings.taskTemplates) ? this.settings.taskTemplates : [];
+        this.settings.taskTemplates = [
+          ...current2,
+          {
+            id: crypto.randomUUID(),
+            name: tplDraft.title || "\u0642\u0627\u0644\u0628 \u0628\u062F\u0648\u0646 \u0646\u0627\u0645",
+            title: tplDraft.title || "\u0642\u0627\u0644\u0628 \u0628\u062F\u0648\u0646 \u0646\u0627\u0645",
+            desc: tplDraft.desc,
+            projectId: tplDraft.projectId,
+            priority: tplDraft.priority,
+            tags: tplDraft.tags,
+            repeatFlag: tplDraft.repeatFlag ?? null
+          }
+        ];
+        await this.saveSettings();
+      }
     );
     if (!draft) return null;
     const payload = toTaskPayload({
@@ -18642,15 +18879,15 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       onSave: async (draft) => {
         if (draft.id) {
           await this.updateHabit(draft.id, draft);
-          new import_obsidian49.Notice(`\u0639\u0627\u062F\u062A \xAB${draft.name}\xBB \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0634\u062F.`);
+          new import_obsidian50.Notice(`\u0639\u0627\u062F\u062A \xAB${draft.name}\xBB \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0634\u062F.`);
         } else {
           await this.createHabit(draft);
-          new import_obsidian49.Notice(`\u0639\u0627\u062F\u062A \xAB${draft.name}\xBB \u0627\u06CC\u062C\u0627\u062F \u0634\u062F.`);
+          new import_obsidian50.Notice(`\u0639\u0627\u062F\u062A \xAB${draft.name}\xBB \u0627\u06CC\u062C\u0627\u062F \u0634\u062F.`);
         }
       },
       onDelete: async (habitId) => {
         await this.deleteHabit(habitId);
-        new import_obsidian49.Notice("\u0639\u0627\u062F\u062A \u0627\u0632 TickTick \u062D\u0630\u0641/\u0622\u0631\u0634\u06CC\u0648 \u0634\u062F.");
+        new import_obsidian50.Notice("\u0639\u0627\u062F\u062A \u0627\u0632 TickTick \u062D\u0630\u0641/\u0622\u0631\u0634\u06CC\u0648 \u0634\u062F.");
       }
     }).open();
   }
@@ -18871,14 +19108,14 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     await this.managedStorage.writeReport(`bulk-${operationType}`, report);
     bridgeEvents.emit("state:changed", void 0);
     const noticeText = `\u0639\u0645\u0644\u06CC\u0627\u062A \u06AF\u0631\u0648\u0647\u06CC \u0631\u0648\u06CC ${targetTasks.length} \u062A\u0633\u06A9: ${report.succeeded} \u0645\u0648\u0641\u0642\u060C ${report.failed} \u0646\u0627\u0645\u0648\u0641\u0642.`;
-    new import_obsidian49.Notice(noticeText);
+    new import_obsidian50.Notice(noticeText);
     return report;
   }
   async probeTaskHierarchyAndReport() {
     const report = probeTaskHierarchy(this.cache.tasks);
     const reportPath2 = await this.managedStorage.writeReport("hierarchy-probe", report);
     const notice = `\u0628\u0631\u0631\u0633\u06CC \u0633\u0627\u062E\u062A\u0627\u0631 \u0633\u0644\u0633\u0644\u0647\u200C\u0645\u0631\u0627\u062A\u0628\u06CC: ${report.totalTasksScanned} \u062A\u0633\u06A9 \u0627\u0633\u06A9\u0646 \u0634\u062F (${report.parentChildCount} \u0632\u06CC\u0631\u062A\u0633\u06A9\u060C ${report.dependencyCount} \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC). \u06AF\u0632\u0627\u0631\u0634 \u062F\u0631 ${reportPath2} \u062B\u0628\u062A \u0634\u062F.`;
-    new import_obsidian49.Notice(notice);
+    new import_obsidian50.Notice(notice);
     return report;
   }
   async moveTaskToBoardColumn(task, columnId) {
@@ -18972,7 +19209,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     return new TickTickClient({
       token: this.settings.apiToken,
       transport: async (url, init) => {
-        const response = await (0, import_obsidian49.requestUrl)({ url, method: init.method, headers: init.headers, body: init.body, throw: false });
+        const response = await (0, import_obsidian50.requestUrl)({ url, method: init.method, headers: init.headers, body: init.body, throw: false });
         return { status: response.status, text: response.text, headers: response.headers };
       }
     });
@@ -19025,7 +19262,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     const deviceId = this.settings.webSessionDeviceId || crypto.randomUUID().replaceAll("-", "").slice(0, 24);
     this.settings.webSessionDeviceId = deviceId;
     const origin = "https://ticktick.com";
-    const response = await (0, import_obsidian49.requestUrl)({
+    const response = await (0, import_obsidian50.requestUrl)({
       url: `${origin}/api/v2/user/signon?wc=true&remember=true`,
       method: "POST",
       headers: {
@@ -19054,7 +19291,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     const afterDay = shiftIsoDay(day, -Math.max(1, historyDays));
     const sessionCookie = token ? `t=${token};${cookie ? ` ${cookie}` : ""}` : cookie;
     try {
-      const response = await (0, import_obsidian49.requestUrl)({
+      const response = await (0, import_obsidian50.requestUrl)({
         url: "https://api.ticktick.com/api/v2/habitCheckins/query",
         method: "POST",
         headers: {
@@ -19080,7 +19317,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     if (!token && !cookie) return null;
     const sessionCookie = token ? `t=${token};${cookie ? ` ${cookie}` : ""}` : cookie;
     try {
-      const response = await (0, import_obsidian49.requestUrl)({
+      const response = await (0, import_obsidian50.requestUrl)({
         url: `https://api.ticktick.com/api/v2/${path.replace(/^\//, "")}`,
         method,
         headers: {
@@ -19229,7 +19466,8 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       tasks: () => this.cache.tasks,
       updateTask: async (mutation) => this.updateTask(mutation),
       logPomodoroToDailyNote: async (session) => this.logPomodoroToDailyNote(session),
-      getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : []
+      getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
+      fetchWebFocusStats: () => this.webFocusStats()
     };
     new PomodoroModal(this.app, this.pomodoroService, host).open();
   }
@@ -19258,6 +19496,19 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
       }
     ).open();
   }
+  openStickyNotesModal() {
+    new StickyNotesModal(
+      this.app,
+      () => Array.isArray(this.settings.stickyNotes) ? this.settings.stickyNotes : [],
+      async (next) => {
+        this.settings.stickyNotes = next;
+        await this.saveSettings();
+      },
+      async (text) => {
+        await this.createTaskFromSurface({ title: text });
+      }
+    ).open();
+  }
   updatePomodoroStatusBar(state) {
     if (!this.pomodoroStatusBarItem) return;
     if (state.isRunning) {
@@ -19279,16 +19530,16 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     const folder = this.settings.dailyNoteFolder.replace(/^[\\/]+|[\\/]+$/g, "");
     const expectedPath = `${folder}/${jalaliKey}.md`;
     let file = this.app.vault.getAbstractFileByPath(expectedPath);
-    if (!(file instanceof import_obsidian49.TFile)) {
+    if (!(file instanceof import_obsidian50.TFile)) {
       const mdFiles = this.app.vault.getMarkdownFiles();
       file = mdFiles.find((f) => f.path.startsWith(folder) && f.basename === jalaliKey) ?? null;
     }
-    if (file instanceof import_obsidian49.TFile) {
+    if (file instanceof import_obsidian50.TFile) {
       const original = await this.app.vault.read(file);
       const line = formatPomodoroLogEntry(session, this.settings.timeZone);
       const updated = appendPomodoroLogToDailyNoteMarkdown(original, line);
       await this.app.vault.modify(file, updated);
-      new import_obsidian49.Notice(`\u062C\u0644\u0633\u0647 \u062A\u0645\u0631\u06A9\u0632 \u062F\u0631 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0631\u0648\u0632\u0627\u0646\u0647 (${file.name}) \u062B\u0628\u062A \u0634\u062F.`);
+      new import_obsidian50.Notice(`\u062C\u0644\u0633\u0647 \u062A\u0645\u0631\u06A9\u0632 \u062F\u0631 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0631\u0648\u0632\u0627\u0646\u0647 (${file.name}) \u062B\u0628\u062A \u0634\u062F.`);
       return true;
     }
     return false;
@@ -19315,20 +19566,20 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
     const folder = this.settings.dailyNoteFolder.replace(/^[\\/]+|[\\/]+$/g, "");
     const expectedPath = `${folder}/${jalaliKey}.md`;
     let file = this.app.vault.getAbstractFileByPath(expectedPath);
-    if (!(file instanceof import_obsidian49.TFile)) {
+    if (!(file instanceof import_obsidian50.TFile)) {
       const mdFiles = this.app.vault.getMarkdownFiles();
       file = mdFiles.find((f) => f.path.startsWith(folder) && f.basename === jalaliKey) ?? null;
     }
-    if (file instanceof import_obsidian49.TFile) {
+    if (file instanceof import_obsidian50.TFile) {
       const original = await this.app.vault.read(file);
       const updated = injectBriefingIntoDailyNote(original, briefingMarkdown);
       await this.app.vault.modify(file, updated);
-      new import_obsidian49.Notice(`\u067E\u06CC\u0634\u062E\u0648\u0627\u0646 \u0635\u0628\u062D\u06AF\u0627\u0647\u06CC \u062F\u0631 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0631\u0648\u0632\u0627\u0646\u0647 (${file.name}) \u062B\u0628\u062A \u0634\u062F.`);
+      new import_obsidian50.Notice(`\u067E\u06CC\u0634\u062E\u0648\u0627\u0646 \u0635\u0628\u062D\u06AF\u0627\u0647\u06CC \u062F\u0631 \u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0631\u0648\u0632\u0627\u0646\u0647 (${file.name}) \u062B\u0628\u062A \u0634\u062F.`);
       return true;
     } else {
       const fullPath = `${folder ? folder + "/" : ""}${jalaliKey}.md`;
       await this.app.vault.create(fullPath, briefingMarkdown);
-      new import_obsidian49.Notice(`\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0631\u0648\u0632\u0627\u0646\u0647 (${jalaliKey}.md) \u0627\u06CC\u062C\u0627\u062F \u0648 \u067E\u06CC\u0634\u062E\u0648\u0627\u0646 \u0635\u0628\u062D\u06AF\u0627\u0647\u06CC \u062F\u0631 \u0622\u0646 \u062F\u0631\u062C \u0634\u062F.`);
+      new import_obsidian50.Notice(`\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0631\u0648\u0632\u0627\u0646\u0647 (${jalaliKey}.md) \u0627\u06CC\u062C\u0627\u062F \u0648 \u067E\u06CC\u0634\u062E\u0648\u0627\u0646 \u0635\u0628\u062D\u06AF\u0627\u0647\u06CC \u062F\u0631 \u0622\u0646 \u062F\u0631\u062C \u0634\u062F.`);
       return true;
     }
   }
@@ -19358,18 +19609,18 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
         attr: { type: "button", "aria-label": "\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0633\u06A9 \u062C\u062F\u06CC\u062F" }
       });
       const addIcon = addButton.createSpan({ cls: "ticktick-btn-icon" });
-      (0, import_obsidian49.setIcon)(addIcon, "plus");
+      (0, import_obsidian50.setIcon)(addIcon, "plus");
       addButton.createSpan({ text: "+ \u062A\u0633\u06A9 \u062C\u062F\u06CC\u062F" });
       addButton.addEventListener("click", async () => {
         addButton.disabled = true;
         try {
           const res = await this.createTaskFromSurface({ dueDate: day });
           if (res) {
-            new import_obsidian49.Notice("\u062A\u0633\u06A9 \u0628\u0647 TickTick \u0627\u0636\u0627\u0641\u0647 \u0634\u062F.");
+            new import_obsidian50.Notice("\u062A\u0633\u06A9 \u0628\u0647 TickTick \u0627\u0636\u0627\u0641\u0647 \u0634\u062F.");
             await this.renderTodayBlock(element, dayOverride);
           }
         } catch (error) {
-          new import_obsidian49.Notice(error instanceof Error ? error.message : "\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+          new import_obsidian50.Notice(error instanceof Error ? error.message : "\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
         } finally {
           addButton.disabled = false;
         }
@@ -19392,9 +19643,9 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
         let description = null;
         if (taskDesc && taskDesc.trim()) {
           description = body.createDiv({ cls: "daily-task-description is-hidden" });
-          const descComp = new import_obsidian49.Component();
+          const descComp = new import_obsidian50.Component();
           descComp.load();
-          await import_obsidian49.MarkdownRenderer.render(this.app, taskDesc, description, "", descComp);
+          await import_obsidian50.MarkdownRenderer.render(this.app, taskDesc, description, "", descComp);
         }
         const due = toDateKey(task.dueDate, task.timeZone || this.settings.timeZone) ?? "";
         const start = toDateKey(task.startDate, task.timeZone || this.settings.timeZone) ?? "";
@@ -19402,22 +19653,22 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
         const actions = row.createDiv({ cls: "daily-task-actions" });
         if (description) {
           const descriptionButton = actions.createEl("button", { cls: "daily-task-action mod-icon", attr: { "aria-label": "\u062A\u0648\u0636\u06CC\u062D\u0627\u062A" } });
-          (0, import_obsidian49.setIcon)(descriptionButton, "file-text");
+          (0, import_obsidian50.setIcon)(descriptionButton, "file-text");
           descriptionButton.addEventListener("click", () => {
             const hidden = description.hasClass("is-hidden");
             description.toggleClass("is-hidden", !hidden);
           });
         }
         const edit = actions.createEl("button", { cls: "daily-task-action mod-icon", attr: { "aria-label": "\u0648\u06CC\u0631\u0627\u06CC\u0634" } });
-        (0, import_obsidian49.setIcon)(edit, "pencil");
+        (0, import_obsidian50.setIcon)(edit, "pencil");
         const remove = actions.createEl("button", { cls: "daily-task-action is-danger mod-icon", attr: { "aria-label": "\u062D\u0630\u0641" } });
-        (0, import_obsidian49.setIcon)(remove, "trash-2");
+        (0, import_obsidian50.setIcon)(remove, "trash-2");
         check.addEventListener("change", async () => {
           check.disabled = true;
           row.addClass("is-completed");
           try {
             await this.completeTask(task, element);
-            new import_obsidian49.Notice("\u0646\u0648\u0628\u062A \u062A\u0633\u06A9 \u062F\u0631 TickTick \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F.");
+            new import_obsidian50.Notice("\u0646\u0648\u0628\u062A \u062A\u0633\u06A9 \u062F\u0631 TickTick \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F.");
             row.addClass("is-leaving");
             setTimeout(() => {
               row.remove();
@@ -19433,18 +19684,18 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
             row.removeClass("is-completed");
             check.checked = false;
             check.disabled = false;
-            new import_obsidian49.Notice(error instanceof Error ? error.message : "\u062A\u06A9\u0645\u06CC\u0644 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+            new import_obsidian50.Notice(error instanceof Error ? error.message : "\u062A\u06A9\u0645\u06CC\u0644 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
           }
         });
         edit.addEventListener("click", async () => {
           try {
             const res = await this.editTaskFromSurface(task);
             if (res) {
-              new import_obsidian49.Notice("\u062A\u0633\u06A9 \u062F\u0631 TickTick \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u062F.");
+              new import_obsidian50.Notice("\u062A\u0633\u06A9 \u062F\u0631 TickTick \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u062F.");
               await this.renderTodayBlock(element, dayOverride);
             }
           } catch (error) {
-            new import_obsidian49.Notice(error instanceof Error ? error.message : "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+            new import_obsidian50.Notice(error instanceof Error ? error.message : "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
           }
         });
         remove.addEventListener("click", async () => {
@@ -19452,7 +19703,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
           row.addClass("is-leaving");
           try {
             await this.deleteTask(task, element);
-            new import_obsidian49.Notice("\u062A\u0633\u06A9 \u0627\u0632 TickTick \u062D\u0630\u0641 \u0634\u062F.");
+            new import_obsidian50.Notice("\u062A\u0633\u06A9 \u0627\u0632 TickTick \u062D\u0630\u0641 \u0634\u062F.");
             setTimeout(() => {
               row.remove();
               if (!cards.querySelectorAll(".daily-task-row:not(.is-leaving)").length) {
@@ -19465,7 +19716,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
             }, 220);
           } catch (error) {
             row.removeClass("is-leaving");
-            new import_obsidian49.Notice(error instanceof Error ? error.message : "\u062D\u0630\u0641 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+            new import_obsidian50.Notice(error instanceof Error ? error.message : "\u062D\u0630\u0641 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
           }
         });
       }
@@ -19522,11 +19773,11 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
         });
         const navigator2 = controls.createDiv({ cls: "ticktick-dashboard-date" });
         const previous = navigator2.createEl("button", { cls: "mod-icon", attr: { type: "button", "aria-label": "\u0631\u0648\u0632 \u0642\u0628\u0644", title: "\u0631\u0648\u0632 \u0642\u0628\u0644" } });
-        (0, import_obsidian49.setIcon)(previous, "chevron-left");
+        (0, import_obsidian50.setIcon)(previous, "chevron-left");
         const now = navigator2.createEl("button", { text: "\u0627\u0645\u0631\u0648\u0632", attr: { type: "button" } });
         navigator2.createEl("strong", { text: new Intl.DateTimeFormat("fa-IR-u-ca-persian", { weekday: "long", year: "numeric", month: "long", day: "numeric" }).format(/* @__PURE__ */ new Date(`${day}T12:00:00`)) });
         const next = navigator2.createEl("button", { cls: "mod-icon", attr: { type: "button", "aria-label": "\u0631\u0648\u0632 \u0628\u0639\u062F", title: "\u0631\u0648\u0632 \u0628\u0639\u062F" } });
-        (0, import_obsidian49.setIcon)(next, "chevron-right");
+        (0, import_obsidian50.setIcon)(next, "chevron-right");
         previous.addEventListener("click", () => {
           this.dashboardStates.set(element, { ...state, day: shiftIsoDay(day, -1) });
           void this.renderHabitBlock(element, true);
@@ -19584,7 +19835,7 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
               goal,
               status: nextStatus
             });
-            new import_obsidian49.Notice(completed ? "\u062B\u0628\u062A \u0627\u0645\u0631\u0648\u0632 \u0639\u0627\u062F\u062A \u062F\u0631 TickTick \u0628\u0631\u062F\u0627\u0634\u062A\u0647 \u0634\u062F." : nextStatus === 2 ? "\u0639\u0627\u062F\u062A \u062F\u0631 TickTick \u06A9\u0627\u0645\u0644 \u0634\u062F." : `\u06CC\u06A9 \u0645\u0631\u062D\u0644\u0647 \u062B\u0628\u062A \u0634\u062F: ${nextValue}/${goal}`);
+            new import_obsidian50.Notice(completed ? "\u062B\u0628\u062A \u0627\u0645\u0631\u0648\u0632 \u0639\u0627\u062F\u062A \u062F\u0631 TickTick \u0628\u0631\u062F\u0627\u0634\u062A\u0647 \u0634\u062F." : nextStatus === 2 ? "\u0639\u0627\u062F\u062A \u062F\u0631 TickTick \u06A9\u0627\u0645\u0644 \u0634\u062F." : `\u06CC\u06A9 \u0645\u0631\u062D\u0644\u0647 \u062B\u0628\u062A \u0634\u062F: ${nextValue}/${goal}`);
             await this.renderHabitBlock(element, dashboard, dayOverride);
           },
           onOpenDetails: (h, d) => {
@@ -19656,11 +19907,11 @@ var TickTickBridgePlugin = class extends import_obsidian49.Plugin {
             try {
               const res = await this.editTaskFromSurface(task);
               if (res) {
-                new import_obsidian49.Notice("\u062A\u0633\u06A9 \u062A\u06A9\u0631\u0627\u0631\u0634\u0648\u0646\u062F\u0647 \u062F\u0631 TickTick \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u062F.");
+                new import_obsidian50.Notice("\u062A\u0633\u06A9 \u062A\u06A9\u0631\u0627\u0631\u0634\u0648\u0646\u062F\u0647 \u062F\u0631 TickTick \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u062F.");
                 await this.renderRecurringBlock(element);
               }
             } catch (error) {
-              new import_obsidian49.Notice(error instanceof Error ? error.message : "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+              new import_obsidian50.Notice(error instanceof Error ? error.message : "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0633\u06A9 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
             } finally {
               card.disabled = false;
             }

@@ -6,6 +6,8 @@ import {
   injectBriefingIntoDailyNote
 } from '../../core/morning-briefing.js';
 import { todayInZone, gregorianDateKeyToJalali } from '../../core/date.js';
+import { daysBetween } from '../../core/timeline.js';
+import { formatPersianDate } from '../../core/persian-date.js';
 import type { TickTickTask, TickTickHabit } from '../types';
 
 export class MorningBriefingModal extends Modal {
@@ -67,6 +69,27 @@ export class MorningBriefingModal extends Modal {
 
     // Sections container
     const bodyEl = contentEl.createDiv({ cls: 'briefing-sections-body' });
+
+    // 0. Upcoming Countdowns (next 30 days)
+    const countdowns = (Array.isArray(this.plugin.settings.countdowns) ? this.plugin.settings.countdowns : [])
+      .map(item => ({ item, diff: daysBetween(today, item.targetDate) }))
+      .filter(entry => entry.diff >= 0 && entry.diff <= 30)
+      .sort((a, b) => a.diff - b.diff);
+    if (countdowns.length > 0) {
+      const cdSec = bodyEl.createDiv({ cls: 'briefing-section' });
+      const cdHeader = cdSec.createDiv({ cls: 'section-header' });
+      cdHeader.createEl('h3', { text: `⏳ شمارش معکوس رویدادهای نزدیک (${countdowns.length})` });
+      for (const { item, diff } of countdowns) {
+        const row = cdSec.createDiv({ cls: 'ticktick-template-card' });
+        const info = row.createDiv({ cls: 'ticktick-template-info' });
+        info.createDiv({ cls: 'ticktick-template-name', text: item.title });
+        info.createDiv({ cls: 'ticktick-template-meta', text: formatPersianDate(item.targetDate) });
+        row.createSpan({
+          cls: `ticktick-countdown-badge ${diff === 0 ? 'is-today' : ''}`,
+          text: diff === 0 ? 'امروز!' : `${diff} روز مانده`
+        });
+      }
+    }
 
     // 1. Overdue section
     if (overdueTasks.length > 0) {

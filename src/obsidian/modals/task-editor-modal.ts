@@ -58,7 +58,8 @@ export class TaskEditorModal extends Modal {
     private availableTasks: TickTickTask[] = [],
     private onCreateSubtask?: (parentId: string, title: string) => Promise<unknown>,
     private getProjectColumns?: (projectId: string) => Array<{ id: string; name: string }> | Promise<Array<{ id: string; name: string }>>,
-    private subtaskActions?: SubtaskActions
+    private subtaskActions?: SubtaskActions,
+    private onSaveAsTemplate?: (draft: TaskDraft) => Promise<void>
   ) {
     super(app);
   }
@@ -1187,6 +1188,28 @@ export class TaskEditorModal extends Modal {
     });
     cancelBtn.addEventListener("click", () => this.finish(null));
 
+    if (this.onSaveAsTemplate) {
+      const tplBtn = actions.createEl("button", {
+        cls: "ticktick-action-btn",
+        text: "ذخیره به‌عنوان قالب",
+        attr: { type: "button" }
+      });
+      tplBtn.addEventListener("click", async () => {
+        description = descTextarea.value;
+        const tplTitle = title.trim();
+        if (!tplTitle) return new Notice("ابتدا عنوان تسک را وارد کنید.");
+        await this.onSaveAsTemplate?.({
+          title: tplTitle,
+          desc: description.trim(),
+          projectId,
+          priority,
+          tags: [...selectedTags],
+          repeatFlag: repeatFlag || null,
+        });
+        new Notice(`قالب «${tplTitle}» ذخیره شد.`);
+      });
+    }
+
     const saveBtn = actions.createEl("button", {
       cls: "ticktick-action-btn mod-cta mod-save",
       attr: { type: "button" }
@@ -1263,10 +1286,11 @@ export function openTaskEditor(
   availableTasks: TickTickTask[] = [],
   onCreateSubtask?: (parentId: string, title: string) => Promise<unknown>,
   getProjectColumns?: (projectId: string) => Array<{ id: string; name: string }> | Promise<Array<{ id: string; name: string }>>,
-  subtaskActions?: SubtaskActions
+  subtaskActions?: SubtaskActions,
+  onSaveAsTemplate?: (draft: TaskDraft) => Promise<void>
 ) {
   const allProjects = [{ id: "inbox", name: "صندوق ورودی" }, ...projects.filter(p => p.id !== "inbox")];
-  return new TaskEditorModal(app, allProjects, initial, existingTags, availableTasks, onCreateSubtask, getProjectColumns, subtaskActions).openAndWait();
+  return new TaskEditorModal(app, allProjects, initial, existingTags, availableTasks, onCreateSubtask, getProjectColumns, subtaskActions, onSaveAsTemplate).openAndWait();
 }
 
 export function confirmDelete(app: App, title: string) {

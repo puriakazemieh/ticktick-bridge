@@ -52,4 +52,5 @@ export const DEFAULT_SETTINGS: BridgeSettings = {
   taskTemplates: [],
   focusHistory: [],
   countdowns: [],
+  stickyNotes: [],
 };

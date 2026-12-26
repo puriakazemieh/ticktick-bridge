@@ -15,6 +15,7 @@ import {
 } from "../core/pomodoro-engine.js";
 import { cleanTaskTitle } from "./helpers";
 import { toDateKey, todayInZone } from "../core/date.js";
+import { shiftCalendarDay } from "../core/calendar-range.js";
 import type { TickTickTask, FocusSessionRecord } from "./types";
 
 export interface PomodoroHost {
@@ -26,6 +27,7 @@ export interface PomodoroHost {
   logPomodoroToDailyNote: (session: any) => Promise<boolean>;
   onSessionRecorded?: (record: FocusSessionRecord) => Promise<void> | void;
   getFocusHistory?: () => FocusSessionRecord[];
+  fetchWebFocusStats?: () => Promise<any | null>;
   onStateChanged?: (state: any) => void;
 }
 
@@ -324,6 +326,46 @@ export class PomodoroModal extends Modal {
       stats.createSpan({ text: `امروز: ${todaySessions} جلسه (${todayMinutes} دقیقه)` });
       stats.createSpan({ text: `·` });
       stats.createSpan({ text: `۷ روز اخیر: ${weekSessions} جلسه (${weekMinutes} دقیقه)` });
+
+      // 7-day mini bar chart
+      const dayKeys = Array.from({ length: 7 }, (_, i) => shiftCalendarDay(todayKey, i - 6));
+      const minutesByDay = new Map<string, number>();
+      for (const rec of history) {
+        const key = toDateKey(rec.completedAt, this.host.timeZone);
+        if (key) minutesByDay.set(key, (minutesByDay.get(key) ?? 0) + Number(rec.durationMinutes ?? 0));
+      }
+      const maxMin = Math.max(25, ...dayKeys.map(k => minutesByDay.get(k) ?? 0));
+      const chart = root.createDiv({ cls: "ticktick-focus-chart" });
+      for (const k of dayKeys) {
+        const mins = minutesByDay.get(k) ?? 0;
+        const barCol = chart.createDiv({ cls: "ticktick-focus-bar-col", attr: { title: `${k}: ${mins} دقیقه` } });
+        const bar = barCol.createDiv({ cls: `ticktick-focus-bar ${mins > 0 ? "is-active" : ""}` });
+        bar.setCssStyles({ height: `${Math.max(4, Math.round((mins / maxMin) * 100))}%` });
+        barCol.createSpan({ cls: "ticktick-focus-bar-label", text: k.slice(8, 10) });
+      }
+
+      if (this.host.fetchWebFocusStats) {
+        const webRow = root.createDiv({ cls: "ticktick-focus-web-row" });
+        const webBtn = webRow.createEl("button", { cls: "ticktick-pomodoro-btn-subtle", text: "دریافت آمار وب TickTick" });
+        const webStatus = webRow.createSpan({ cls: "ticktick-focus-web-status" });
+        webBtn.addEventListener("click", async () => {
+          webBtn.disabled = true;
+          try {
+            const res = await this.host.fetchWebFocusStats?.();
+            if (!res) {
+              webStatus.setText("نشست وب متصل نیست.");
+              return;
+            }
+            const todayDur = Number(res?.todayPomoDuration ?? res?.today?.pomoDuration ?? 0);
+            const totalDur = Number(res?.totalPomoDuration ?? res?.total?.pomoDuration ?? 0);
+            webStatus.setText(totalDur > 0 || todayDur > 0
+              ? `وب — امروز: ${todayDur} دق | کل: ${totalDur} دق`
+              : "دادهٔ آمار وب دریافت شد.");
+          } finally {
+            webBtn.disabled = false;
+          }
+        });
+      }
     }
 
     this.updateView();

@@ -450,6 +450,93 @@
   border: 1px solid var(--background-modifier-border);
 }
 
+.ticktick-focus-chart {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  height: 76px;
+  margin-top: 8px;
+  padding: 8px 10px 4px;
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+}
+
+.ticktick-focus-bar-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 100%;
+}
+
+.ticktick-focus-bar {
+  width: 100%;
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--background-modifier-border);
+  transition: height 0.2s ease;
+}
+
+.ticktick-focus-bar.is-active {
+  background: var(--interactive-accent);
+}
+
+.ticktick-focus-bar-label {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.ticktick-focus-web-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ticktick-focus-web-status {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ticktick-sticky-input {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  padding: 8px 10px;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.ticktick-sticky-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tb-palette-amber, #f59e0b) 10%, var(--background-secondary));
+  border: 1px solid color-mix(in srgb, var(--tb-palette-amber, #f59e0b) 28%, var(--background-modifier-border));
+}
+
+.ticktick-sticky-text {
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ticktick-tag-view-row.is-nested-tag {
+  padding-inline-start: 1.4rem;
+}
+
 /* Task List */
 .ticktick-matrix-task-list {
   flex: 1;

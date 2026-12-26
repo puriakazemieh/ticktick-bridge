@@ -79,6 +79,30 @@ export class WorkspaceHeader {
       this.options.plugin.openQuickCaptureModal();
     });
 
+    // Quick Templates Button
+    const templatesBtn = actions.createEl("button", {
+      cls: "tb-btn-icon ticktick-workspace-tool-btn",
+      attr: { type: "button", "aria-label": "قالب‌های تسک", title: "قالب‌های تسک (Task Templates)" }
+    });
+    setIcon(templatesBtn.createSpan({ cls: "ticktick-btn-icon" }), "layout-template");
+    templatesBtn.addEventListener("click", () => this.options.plugin.openTaskTemplatesModal());
+
+    // Quick Countdown Button
+    const countdownBtn = actions.createEl("button", {
+      cls: "tb-btn-icon ticktick-workspace-tool-btn",
+      attr: { type: "button", "aria-label": "شمارش معکوس رویدادها", title: "شمارش معکوس رویدادها (Countdown)" }
+    });
+    setIcon(countdownBtn.createSpan({ cls: "ticktick-btn-icon" }), "hourglass");
+    countdownBtn.addEventListener("click", () => this.options.plugin.openCountdownModal());
+
+    // Quick Sticky Notes Button
+    const stickyBtn = actions.createEl("button", {
+      cls: "tb-btn-icon ticktick-workspace-tool-btn",
+      attr: { type: "button", "aria-label": "یادداشت‌های سریع", title: "یادداشت‌های سریع (Sticky Notes)" }
+    });
+    setIcon(stickyBtn.createSpan({ cls: "ticktick-btn-icon" }), "sticky-note");
+    stickyBtn.addEventListener("click", () => this.options.plugin.openStickyNotesModal());
+
     // Morning Briefing Button
     const briefingBtn = actions.createEl("button", {
       cls: "tb-btn-icon ticktick-workspace-briefing-btn",

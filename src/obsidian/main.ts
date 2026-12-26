@@ -63,6 +63,7 @@ import { computeDayTimeSlots, findCurrentActiveBlock } from "../core/timeblockin
 import { PomodoroTimerService, PomodoroModal } from "./pomodoro-timer";
 import { TaskTemplatesModal } from "./modals/task-templates-modal";
 import { CountdownModal } from "./modals/countdown-modal";
+import { StickyNotesModal } from "./modals/sticky-notes-modal";
 import { formatPomodoroLogEntry, appendPomodoroLogToDailyNoteMarkdown } from "../core/pomodoro-engine.js";
 import { injectBriefingIntoDailyNote, computeMorningBriefing, formatMorningBriefingMarkdown } from "../core/morning-briefing.js";
 import { MorningBriefingModal } from "./modals/morning-briefing-modal";
@@ -221,6 +222,7 @@ export default class TickTickBridgePlugin extends Plugin {
     this.addCommand({ id: "open-pomodoro-timer", name: "تایمر تمرکز عمیق و پومودورو (Open Pomodoro timer)", callback: () => this.openPomodoroModal() });
     this.addCommand({ id: "open-task-templates", name: "قالب‌های تسک (Open Task Templates)", callback: () => this.openTaskTemplatesModal() });
     this.addCommand({ id: "open-countdowns", name: "شمارش معکوس رویدادها (Open Countdowns)", callback: () => this.openCountdownModal() });
+    this.addCommand({ id: "open-sticky-notes", name: "یادداشت‌های سریع (Open Sticky Notes)", callback: () => this.openStickyNotesModal() });
     this.addCommand({ id: "open-ticktick-sync-center", name: "مرکز همگام‌سازی و تعارض‌ها (Open Sync Center)", callback: () => this.openControlPage("sync") });
     this.addCommand({ id: "preview-ticktick-notes", name: "پیش‌نمایش انتقال یادداشت‌ها (Preview Notes Import)", callback: () => this.openControlPage("notes") });
     this.addCommand({ id: "review-local-habits", name: "مرور و مایگریشن عادت‌های محلی (Review Local Habits)", callback: () => this.openLocalHabitReviewModal() });
@@ -422,7 +424,15 @@ export default class TickTickBridgePlugin extends Plugin {
       timeZone: this.settings.timeZone,
       firstWeekday: 6,
       projects: async () => {
-        const baseProjects = (this.cache.projects.length ? this.cache.projects : await this.client().listProjects()) ?? [];
+        const rawProjects = (this.cache.projects.length ? this.cache.projects : await this.client().listProjects()) ?? [];
+        const groupMap = new Map((this.cache.projectGroups ?? []).map(g => [String(g.id), g.name]));
+        const baseProjects = rawProjects.map((p: TickTickProject) => {
+          const gid = String((p as any).groupId ?? "");
+          if (gid && !(p as any).groupName && groupMap.has(gid)) {
+            return { ...p, groupName: groupMap.get(gid) } as TickTickProject;
+          }
+          return p;
+        });
         const hasInbox = baseProjects.some((p: TickTickProject) => p.isInbox || String(p.id ?? "").toLowerCase() === "inbox" || p.name === "صندوق ورودی" || p.name === "ورودی");
         if (!hasInbox) {
           const inboxProject: TickTickProject = {
@@ -436,6 +446,7 @@ export default class TickTickBridgePlugin extends Plugin {
         }
         return baseProjects;
       },
+      tagsMeta: () => this.cache.tagsMeta ?? [],
       createProject: (project: Partial<TickTickProject>) => this.client().createProject(project),
       updateProject: (project: Partial<TickTickProject>) => this.client().updateProject(project),
       deleteProject: (projectId: string) => this.client().deleteProject(projectId),
@@ -612,6 +623,7 @@ export default class TickTickBridgePlugin extends Plugin {
       tasks: () => this.cache.tasks,
       habits: () => this.cache.habits,
       habitCheckins: () => this.cache.habitCheckins,
+      focusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
       timeZone: this.settings.timeZone,
       refresh: async () => { await this.syncNow(); },
     };
@@ -1524,7 +1536,24 @@ export default class TickTickBridgePlugin extends Plugin {
         });
       },
       (projId: string) => this.getProjectColumns(projId),
-      this.subtaskActionsForEditor()
+      this.subtaskActionsForEditor(),
+      async (tplDraft) => {
+        const current = Array.isArray(this.settings.taskTemplates) ? this.settings.taskTemplates : [];
+        this.settings.taskTemplates = [
+          ...current,
+          {
+            id: crypto.randomUUID(),
+            name: tplDraft.title || "قالب بدون نام",
+            title: tplDraft.title || "قالب بدون نام",
+            desc: tplDraft.desc,
+            projectId: tplDraft.projectId,
+            priority: tplDraft.priority,
+            tags: tplDraft.tags,
+            repeatFlag: tplDraft.repeatFlag ?? null,
+          }
+        ];
+        await this.saveSettings();
+      }
     );
     if (!draft) return null;
     return this.createTask(toTaskPayload(draft, this.settings.timeZone));
@@ -1566,7 +1595,24 @@ export default class TickTickBridgePlugin extends Plugin {
         });
       },
       (projId: string) => this.getProjectColumns(projId),
-      this.subtaskActionsForEditor()
+      this.subtaskActionsForEditor(),
+      async (tplDraft) => {
+        const current = Array.isArray(this.settings.taskTemplates) ? this.settings.taskTemplates : [];
+        this.settings.taskTemplates = [
+          ...current,
+          {
+            id: crypto.randomUUID(),
+            name: tplDraft.title || "قالب بدون نام",
+            title: tplDraft.title || "قالب بدون نام",
+            desc: tplDraft.desc,
+            projectId: tplDraft.projectId,
+            priority: tplDraft.priority,
+            tags: tplDraft.tags,
+            repeatFlag: tplDraft.repeatFlag ?? null,
+          }
+        ];
+        await this.saveSettings();
+      }
     );
     if (!draft) return null;
     const payload = toTaskPayload({
@@ -2253,6 +2299,7 @@ export default class TickTickBridgePlugin extends Plugin {
       updateTask: async (mutation: Partial<TickTickTask>) => this.updateTask(mutation),
       logPomodoroToDailyNote: async (session: any) => this.logPomodoroToDailyNote(session),
       getFocusHistory: () => Array.isArray(this.settings.focusHistory) ? this.settings.focusHistory : [],
+      fetchWebFocusStats: () => this.webFocusStats(),
     };
     new PomodoroModal(this.app, this.pomodoroService, host).open();
   }
@@ -2280,6 +2327,20 @@ export default class TickTickBridgePlugin extends Plugin {
       async (next) => {
         this.settings.countdowns = next;
         await this.saveSettings();
+      }
+    ).open();
+  }
+
+  openStickyNotesModal() {
+    new StickyNotesModal(
+      this.app,
+      () => Array.isArray(this.settings.stickyNotes) ? this.settings.stickyNotes : [],
+      async (next) => {
+        this.settings.stickyNotes = next;
+        await this.saveSettings();
+      },
+      async (text) => {
+        await this.createTaskFromSurface({ title: text });
       }
     ).open();
   }

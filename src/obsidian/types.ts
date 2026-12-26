@@ -47,6 +47,7 @@ export interface BridgeSettings {
   taskTemplates?: TaskTemplate[];
   focusHistory?: FocusSessionRecord[];
   countdowns?: CountdownItem[];
+  stickyNotes?: StickyNoteItem[];
 }
 
 export interface TickTickTagMeta {
@@ -87,6 +88,13 @@ export interface CountdownItem {
   title: string;
   targetDate: string;
   note?: string;
+  color?: string;
+}
+
+export interface StickyNoteItem {
+  id: string;
+  text: string;
+  updatedAt: string;
   color?: string;
 }
 
